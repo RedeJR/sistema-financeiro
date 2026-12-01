@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import { calcularAjustesAntecipacao } from "@/lib/cartoes/antecipacoes";
+import { ultimaVendaPorPostoEAdquirente } from "@/lib/cartoes/ultimasVendas";
 import {
   classificarTipoFechamento,
   ehDiaUtil,
@@ -120,10 +121,11 @@ export async function previsaoDeRecebimentos(params: {
     }),
     // Antecipações cadastradas: tiram o valor dos dias antecipados e põem o líquido no dia em que caiu.
     simulacao ? Promise.resolve([]) : calcularAjustesAntecipacao({ postoId: postoIds, dataInicio: somarDias(minDia, -10), dataFim: maxDia }),
-    prisma.transacaoCartao.groupBy({
-      by: ["postoId", "adquirenteId"],
-      where: { postoId: { in: postoIds }, adquirente: { nome: { in: MAQUININHAS } }, dataVenda: { gte: somarDias(hoje, -60), ...(simulacao ? { lte: dataUTC(simulacao.vendasAte) } : {}) } },
-      _max: { dataVenda: true },
+    ultimaVendaPorPostoEAdquirente({
+      postoIds,
+      nomesAdquirentes: MAQUININHAS,
+      desde: somarDias(hoje, -60),
+      ate: simulacao ? dataUTC(simulacao.vendasAte) : undefined,
     }),
     // Histórico das últimas semanas (janela larga e fixa; o corte por adquirente é feito em memória).
     prisma.transacaoCartao.groupBy({

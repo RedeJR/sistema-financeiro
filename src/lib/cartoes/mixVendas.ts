@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import { classificarModalidadeVenda, type ModalidadeVenda } from "./normalizar";
+import { ultimaVendaPorPosto } from "./ultimasVendas";
 
 // Como se dividem as vendas de cada adquirente de um posto (Cadastros > Taxas de Cartão):
 // % de débito, crédito e Pix sobre o valor bruto vendido naquela adquirente (soma 100%), e
@@ -22,11 +23,7 @@ export async function buscarMixVendas(postoIds: string[]): Promise<Map<string, M
   const resultado = new Map<string, MixPosto>();
   if (postoIds.length === 0) return resultado;
 
-  const ultimas = await prisma.transacaoCartao.groupBy({
-    by: ["postoId"],
-    where: { postoId: { in: postoIds } },
-    _max: { dataVenda: true },
-  });
+  const ultimas = await ultimaVendaPorPosto(postoIds);
   const janelas = ultimas.flatMap((u) =>
     u._max.dataVenda ? [{ postoId: u.postoId, ate: u._max.dataVenda, de: new Date(u._max.dataVenda.getTime() - (JANELA_DIAS - 1) * 86400000) }] : []
   );

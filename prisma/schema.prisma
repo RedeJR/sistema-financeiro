@@ -201,9 +201,16 @@ model TransacaoCartao {
   // nesses quatro campos seriam bloqueadas uma pela outra, o que já
   // aconteceu de verdade num teste (ver comentário em importar.ts).
   @@unique([postoId, adquirenteId, identificadorExterno])
-  @@index([postoId, adquirenteId, dataVenda, horaVenda, valorBruto, tipoVenda])
+  @@index([postoId, adquirenteId, dataVenda])
+  // Existe também no banco o índice PARCIAL "transacoes_cartao_sem_identificador_idx" (posto, adquirente, data,
+  // hora, valor, tipo — só onde identificadorExterno é nulo), pra duplicidade na importação. O Prisma não declara
+  // índice parcial: não deixar uma migração gerada automaticamente apagá-lo.
   @@index([postoId, dataVenda])
   @@index([adquirenteId, dataPagamento])
+  // Conciliação e antecipações buscam as vendas de um posto pela data de pagamento; a tela de upload busca o que foi
+  // importado recentemente. Sem esses dois, o banco varria a tabela inteira.
+  @@index([postoId, dataPagamento])
+  @@index([importadoEm])
   @@map("transacoes_cartao")
 }
 
