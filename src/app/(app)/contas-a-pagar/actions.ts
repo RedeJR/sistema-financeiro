@@ -391,10 +391,30 @@ async function encerrarRecorrenciaSeExcluiuAFinal(excluidas: { grupoRecorrenciaI
   }
 }
 
+// Exclui a conta e todas as próximas em aberto da mesma série (pagas nunca saem). Numa despesa recorrente isso
+// encerra a repetição: sem desligar o que sobrou, o gerador (recorrencia.ts) recriaria as excluídas.
+async function excluirEstaEAsProximas(id: string) {
+  const conta = await prisma.contaAPagar.findFirst({ where: { id, paga: false } });
+  if (!conta) redirect(`${ROTA}?erro=ja-paga`);
+  const proximas = await buscarProximasDaSerie(conta);
+  await prisma.$transaction([
+    prisma.contaAPagar.deleteMany({ where: { id: { in: [conta.id, ...proximas.map((c) => c.id)] }, paga: false } }),
+    ...(conta.grupoRecorrenciaId
+      ? [prisma.contaAPagar.updateMany({ where: { grupoRecorrenciaId: conta.grupoRecorrenciaId, recorrente: true }, data: { recorrente: false } })]
+      : []),
+  ]);
+}
+
 export async function excluirContaAPagar(formData: FormData) {
   await exigirPermissao("CONTAS_A_PAGAR", "editar");
   const id = formData.get("id");
   if (typeof id !== "string") return;
+  // Conta em série: a tela pergunta se exclui só esta ou também as próximas em aberto (ver botao-excluir-serie.tsx).
+  if (formData.get("alcance") === "proximas") {
+    await excluirEstaEAsProximas(id);
+    revalidatePath(ROTA);
+    return;
+  }
   const antes = await prisma.contaAPagar.findFirst({
     where: { id, paga: false, recorrente: true },
     select: { grupoRecorrenciaId: true, dataVencimento: true },

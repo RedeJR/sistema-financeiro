@@ -7,6 +7,8 @@ import { paraLista, emLista, anexarLista } from "@/lib/filtro-multiplo";
 import { SeletorDropdown } from "@/components/ui/seletor-dropdown";
 import { gerarOcorrenciasRecorrentesPendentes } from "./recorrencia";
 import { excluirContaAPagar, excluirContasEmMassa } from "./actions";
+import { BotaoExcluirSerie } from "./botao-excluir-serie";
+import { resumoDasProximas } from "@/lib/contas/proximas";
 import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
 import { SelecionarTodos } from "@/components/ui/selecionar-todos";
 import { ThOrdenavel } from "@/components/ui/th-ordenavel";
@@ -157,6 +159,7 @@ export default async function ContasAPagarPage({
     status: (c) => c.status,
   });
   const pag = paginar(contasOrdenadas, estado.pagina, estado.porPagina);
+  const proximas = podeEditar ? await resumoDasProximas(pag.itens) : new Map<string, { quantidade: number; ate: Date }>();
   const qsPaginacao = new URLSearchParams(qsAtual);
   qsPaginacao.set("ordem", estado.ordem);
   qsPaginacao.set("dir", estado.dir);
@@ -354,14 +357,25 @@ export default async function ContasAPagarPage({
                       >
                         Editar
                       </Link>
-                      <form action={excluirContaAPagar}>
-                        <input type="hidden" name="id" value={c.id} />
-                        <ConfirmSubmitButton
-                          confirmMessage={`Excluir essa conta a pagar (${c.fornecedor.nome}, ${formatarMoeda(c.valor.toString())})? Essa ação não pode ser desfeita.${c.recorrente ? " Como a conta é recorrente, se ela for a última da série a recorrência é encerrada e não volta mais." : ""}`}
-                        >
-                          Excluir
-                        </ConfirmSubmitButton>
-                      </form>
+                      {proximas.has(c.id) ? (
+                        <BotaoExcluirSerie
+                          id={c.id}
+                          acao={excluirContaAPagar}
+                          resumo={`essa conta (${c.fornecedor.nome}, ${formatarMoeda(c.valor.toString())}, ${formatarData(c.dataVencimento)})`}
+                          quantidade={proximas.get(c.id)!.quantidade}
+                          ate={formatarData(proximas.get(c.id)!.ate)}
+                          recorrente={c.recorrente}
+                        />
+                      ) : (
+                        <form action={excluirContaAPagar}>
+                          <input type="hidden" name="id" value={c.id} />
+                          <ConfirmSubmitButton
+                            confirmMessage={`Excluir essa conta a pagar (${c.fornecedor.nome}, ${formatarMoeda(c.valor.toString())})? Essa ação não pode ser desfeita.${c.recorrente ? " Como a conta é recorrente, se ela for a última da série a recorrência é encerrada e não volta mais." : ""}`}
+                          >
+                            Excluir
+                          </ConfirmSubmitButton>
+                        </form>
+                      )}
                     </div>
                   </td>
                 )}
