@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { adicionarDias, adicionarMeses, hojeUTC } from "@/lib/datas";
 
 function indiceMes(d: Date): number {
@@ -13,16 +14,15 @@ function indiceMes(d: Date): number {
 // não existe job agendado; se o sistema ficar dias sem ser aberto, ele
 // também "recupera o atraso" do que faltou gerar.
 //
-// Usa upsert em cima da constraint única (grupoRecorrenciaId,
-// dataVencimento) — ver schema.prisma — em vez de create simples: sem isso,
-// duas chamadas dessa função rodando por perto (duas abas abertas ao mesmo
-// tempo, por exemplo) liam a "última ocorrência" antes de qualquer uma das
-// duas ter gravado a próxima, e cada uma criava a mesma data de novo. Foi
-// exatamente o que gerou ~700 linhas duplicadas em produção (achado numa
+// A trava é a constraint única (grupoRecorrenciaId, dataVencimento) — ver
+// schema.prisma — com createMany + skipDuplicates em vez de create simples:
+// sem isso, duas chamadas dessa função rodando por perto (duas abas abertas
+// ao mesmo tempo, por exemplo) liam a "última ocorrência" antes de qualquer
+// uma das duas ter gravado a próxima, e cada uma criava a mesma data de novo.
+// Foi exatamente o que gerou ~700 linhas duplicadas em produção (achado numa
 // checagem em 2026-08-28, ver histórico da migração
-// trava_recorrencia_duplicada). Com upsert, a segunda chamada só confirma
-// que a linha já existe (update vazio) em vez de duplicar — a constraint no
-// banco garante isso mesmo com as duas rodando ao mesmo tempo de verdade.
+// trava_recorrencia_duplicada). A constraint no banco garante que não duplica
+// mesmo com as duas rodando ao mesmo tempo de verdade.
 export async function gerarOcorrenciasRecorrentesPendentes(): Promise<void> {
   const hoje = hojeUTC();
   const fimDoAno = new Date(Date.UTC(hoje.getUTCFullYear(), 11, 31));
@@ -33,6 +33,10 @@ export async function gerarOcorrenciasRecorrentesPendentes(): Promise<void> {
     orderBy: { dataVencimento: "desc" },
     distinct: ["grupoRecorrenciaId"],
   });
+
+  // Junta tudo que falta e grava de uma vez: na virada do ano são milhares de linhas (centenas de despesas × 12
+  // meses), e gravar uma por uma passaria do tempo limite da tela.
+  const faltando: Prisma.ContaAPagarCreateManyInput[] = [];
 
   for (const ultima of ultimasOcorrencias) {
     // Campos que não mudam entre ocorrências geradas — sempre os da despesa
@@ -66,18 +70,12 @@ export async function gerarOcorrenciasRecorrentesPendentes(): Promise<void> {
       let cursor = adicionarDias(ultima.dataVencimento, 1);
       while (cursor <= fimDoAno) {
         if (diasEscolhidos.has(cursor.getUTCDay())) {
-          await prisma.contaAPagar.upsert({
-            where: {
-              grupoRecorrenciaId_dataVencimento: { grupoRecorrenciaId: base.grupoRecorrenciaId, dataVencimento: cursor },
-            },
-            update: {},
-            create: {
-              ...base,
-              dataEmissao: cursor,
-              dataVencimento: cursor,
-              frequenciaRecorrencia: "SEMANAL",
-              diasSemanaRecorrencia: ultima.diasSemanaRecorrencia,
-            },
+          faltando.push({
+            ...base,
+            dataEmissao: cursor,
+            dataVencimento: cursor,
+            frequenciaRecorrencia: "SEMANAL",
+            diasSemanaRecorrencia: ultima.diasSemanaRecorrencia,
           });
         }
         cursor = adicionarDias(cursor, 1);
@@ -86,17 +84,19 @@ export async function gerarOcorrenciasRecorrentesPendentes(): Promise<void> {
     }
 
     // Mensal (padrão — inclusive despesas antigas, criadas antes de existir
-    // a coluna frequenciaRecorrencia, que ficam com ela null).
-    let cursor = adicionarMeses(ultima.dataVencimento, 1);
-    while (indiceMes(cursor) <= indiceLimite) {
-      await prisma.contaAPagar.upsert({
-        where: {
-          grupoRecorrenciaId_dataVencimento: { grupoRecorrenciaId: base.grupoRecorrenciaId, dataVencimento: cursor },
-        },
-        update: {},
-        create: { ...base, dataEmissao: cursor, dataVencimento: cursor, frequenciaRecorrencia: "MENSAL" },
-      });
-      cursor = adicionarMeses(cursor, 1);
+    // a coluna frequenciaRecorrencia, que ficam com ela null). Cada mês é
+    // contado a partir da última ocorrência (e não da anterior gerada): senão
+    // um vencimento dia 31 virava 28 depois de fevereiro e ficava 28 pra sempre.
+    for (let i = 1; ; i++) {
+      const data = adicionarMeses(ultima.dataVencimento, i);
+      if (indiceMes(data) > indiceLimite) break;
+      faltando.push({ ...base, dataEmissao: data, dataVencimento: data, frequenciaRecorrencia: "MENSAL" });
     }
+  }
+
+  // skipDuplicates = "se já existe essa data nessa série, ignora" (trava única no banco), mesmo com duas abas
+  // gerando ao mesmo tempo.
+  for (let i = 0; i < faltando.length; i += 1000) {
+    await prisma.contaAPagar.createMany({ data: faltando.slice(i, i + 1000), skipDuplicates: true });
   }
 }

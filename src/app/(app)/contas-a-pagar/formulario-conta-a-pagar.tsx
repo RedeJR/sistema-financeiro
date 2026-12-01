@@ -36,6 +36,9 @@ type Props = {
   // nenhum. Ver actions.ts (criarContaAPagar/atualizarContaAPagar).
   voltarPara?: string;
   modoEdicao?: boolean;
+  // Só na edição de conta mensal/semanal/parcelada que tem próximas em aberto: troca o "Salvar" pela pergunta
+  // se a alteração vale só pra esta ou também pras próximas.
+  serie?: { quantidade: number; ate: string; semanal: boolean };
   valoresIniciais?: {
     postoId: string;
     fornecedorId: string;
@@ -80,6 +83,7 @@ export function FormularioContaAPagar({
   sugestaoPlanoContaPorFornecedor = {},
   voltarPara,
   modoEdicao = false,
+  serie,
   valoresIniciais,
 }: Props) {
   const [state, formAction] = useActionState<ActionState, FormData>(action, null);
@@ -507,8 +511,35 @@ export function FormularioContaAPagar({
       )}
 
       <ErroFormulario mensagem={state?.error} />
-      <div className="flex gap-2">
-        <SubmitButton>Salvar</SubmitButton>
+      {serie && (
+        <div className="rounded-lg border border-blue-700/30 bg-blue-700/5 px-4 py-3 text-sm">
+          <p className="font-medium">
+            Deseja alterar as demais também? Há {serie.quantidade} próxima{serie.quantidade === 1 ? "" : "s"} em aberto, até{" "}
+            {serie.ate.split("-").reverse().join("/")}.
+          </p>
+          <p className="mt-1 text-xs text-foreground/60">
+            Só o que você mudar aqui é copiado pras próximas. Parcela escrita na descrição (ex: 26/36) é renumerada em cada uma.
+            {serie.semanal
+              ? " Nesta despesa semanal, a mudança de data vale só pra esta."
+              : " Se mudar o vencimento, as próximas passam pro mesmo dia, cada uma no seu mês."}{" "}
+            Contas já pagas não mudam.
+          </p>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {serie ? (
+          <>
+            {/* O primeiro botão é o do Enter: o mais seguro (só esta). */}
+            <SubmitButton name="alcance" value="so-esta">
+              Salvar só esta
+            </SubmitButton>
+            <SubmitButton name="alcance" value="proximas">
+              Salvar esta e as próximas {serie.quantidade}
+            </SubmitButton>
+          </>
+        ) : (
+          <SubmitButton>Salvar</SubmitButton>
+        )}
         <Link
           href={voltarPara || "/contas-a-pagar"}
           className="rounded-md px-4 py-2 text-sm text-foreground/70 hover:bg-black/5 dark:hover:bg-white/10"

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { exigirPermissaoQualquer } from "@/lib/auth";
 import { FormularioContaAPagar } from "../../formulario-conta-a-pagar";
 import { atualizarContaAPagar } from "../../actions";
+import { buscarProximasDaSerie } from "@/lib/contas/proximas";
 
 function paraDataInput(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -50,6 +51,7 @@ export default async function EditarContaAPagarPage({
   }
 
   const acaoComId = atualizarContaAPagar.bind(null, id);
+  const proximas = await buscarProximasDaSerie(conta);
 
   return (
     <div className="space-y-4">
@@ -61,6 +63,11 @@ export default async function EditarContaAPagarPage({
       <FormularioContaAPagar
         action={acaoComId}
         modoEdicao
+        serie={
+          proximas.length > 0
+            ? { quantidade: proximas.length, ate: proximas.at(-1)!.dataVencimento.toISOString().slice(0, 10), semanal: conta.frequenciaRecorrencia === "SEMANAL" }
+            : undefined
+        }
         postos={postos}
         fornecedores={fornecedores}
         grupos={grupos}

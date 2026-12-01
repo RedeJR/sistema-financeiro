@@ -8,6 +8,9 @@ import { prisma } from "@/lib/prisma";
 import { exigirPermissao, exigirPermissaoQualquer } from "@/lib/auth";
 import { paraDecimalString } from "@/lib/dinheiro";
 import { formatarDocumento } from "@/lib/documento";
+import type { ContaAPagar, Prisma } from "@/generated/prisma/client";
+import { calcularAlteracoesDaSerie, type ContaDaSerie } from "@/lib/contas/serie";
+import { buscarProximasDaSerie } from "@/lib/contas/proximas";
 import {
   isForeignKeyConstraintError,
   isUniqueConstraintError,
@@ -280,6 +283,10 @@ function destinoAposSalvar(formData: FormData): string {
   return typeof voltarPara === "string" && voltarPara ? voltarPara : ROTA;
 }
 
+function paraContaDaSerie(c: ContaAPagar | (Omit<ContaAPagar, "valor"> & { valor: string })): ContaDaSerie {
+  return { ...c, valor: c.valor.toString() };
+}
+
 export async function atualizarContaAPagar(
   id: string,
   _prev: ActionState,
@@ -318,33 +325,35 @@ export async function atualizarContaAPagar(
     };
   }
 
-  try {
-    await prisma.contaAPagar.update({
-      where: { id },
-      data: {
-        ...parsed.data,
-        dataEmissao: dataUTC(parsed.data.dataEmissao),
-        dataVencimento: dataUTC(parsed.data.dataVencimento),
-      },
-    });
+  const dados = {
+    ...parsed.data,
+    dataEmissao: dataUTC(parsed.data.dataEmissao),
+    dataVencimento: dataUTC(parsed.data.dataVencimento),
+  };
 
-    // Lembrete (observação) de conta mensal/parcelada vale pras SEGUINTES da
-    // mesma série ainda em aberto — senão ficava só na conta que foi editada.
-    // Só propaga quando o lembrete mudou; apagar o lembrete também propaga.
-    if ((atual.observacao ?? null) !== (parsed.data.observacao ?? null)) {
-      const grupo = atual.grupoRecorrenciaId
-        ? { grupoRecorrenciaId: atual.grupoRecorrenciaId }
-        : atual.grupoParcelamentoId
-          ? { grupoParcelamentoId: atual.grupoParcelamentoId }
-          : null;
-      if (grupo) {
-        await prisma.contaAPagar.updateMany({
-          where: { ...grupo, paga: false, id: { not: id }, dataVencimento: { gt: dataUTC(parsed.data.dataVencimento) } },
-          data: { observacao: parsed.data.observacao ?? null },
-        });
-      }
-    }
+  try {
+    // Conta mensal/semanal/parcelada: o formulário pergunta se a alteração vale só pra esta ou também pras próximas
+    // em aberto (botão "alcance"). Só o que mudou é copiado — ver src/lib/contas/serie.ts.
+    const seguintes = formData.get("alcance") === "proximas" ? await buscarProximasDaSerie(atual) : [];
+    const alteracoes = calcularAlteracoesDaSerie({
+      antes: paraContaDaSerie(atual),
+      depois: paraContaDaSerie({ ...atual, ...dados }),
+      seguintes: seguintes.map(paraContaDaSerie),
+      semanal: atual.frequenciaRecorrencia === "SEMANAL",
+    });
+    const principal = prisma.contaAPagar.update({ where: { id }, data: dados });
+    const demais = alteracoes.map((a) => prisma.contaAPagar.update({ where: { id: a.id, paga: false }, data: a.dados }));
+    // Empurrando a data pra frente, as seguintes saem do caminho antes (ver a ordem em calcularAlteracoesDaSerie).
+    const empurrando = dados.dataVencimento > atual.dataVencimento;
+    const operacoes: Prisma.PrismaPromise<unknown>[] = empurrando ? [...demais, principal] : [principal, ...demais];
+    await prisma.$transaction(operacoes);
   } catch (e) {
+    if (isUniqueConstraintError(e)) {
+      return {
+        error: "Já existe outra conta dessa mesma série nessa data. Escolha outra data de vencimento.",
+        values: valoresDoFormulario(formData),
+      };
+    }
     if (isForeignKeyConstraintError(e)) {
       return {
         error: "Posto, fornecedor ou conta do plano de contas inválido.",
