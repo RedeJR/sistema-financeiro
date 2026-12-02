@@ -79,6 +79,25 @@ const schema = z.object({
     .trim()
     .optional()
     .transform((v) => (v ? v.toUpperCase() : null)),
+  repasseAutomaticoDesde: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v), "Data do repasse automático inválida.")
+    .transform((v) => (v ? new Date(`${v}T00:00:00.000Z`) : null)),
+  repasseAutomaticoSaldoInicial: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v, ctx) => {
+      if (!v) return null;
+      const decimal = paraDecimalString(v);
+      if (decimal === null) {
+        ctx.addIssue({ code: "custom", message: "Saldo inicial do repasse automático inválido." });
+        return z.NEVER;
+      }
+      return decimal;
+    }),
 });
 
 function lerFormulario(formData: FormData) {
@@ -98,6 +117,8 @@ function lerFormulario(formData: FormData) {
     domicilioBancoId: formData.get("domicilioBancoId"),
     observacao: formData.get("observacao"),
     grupoConciliacao: formData.get("grupoConciliacao"),
+    repasseAutomaticoDesde: formData.get("repasseAutomaticoDesde"),
+    repasseAutomaticoSaldoInicial: formData.get("repasseAutomaticoSaldoInicial"),
     antecipacaoAutomatica: formData.get("antecipacaoAutomatica") === "on",
   });
 }

@@ -68,6 +68,7 @@ export async function GET(request: NextRequest) {
     "Extrato Crédito",
     "Diferença",
     "Status",
+    "Saldo acumulado (repasse automático)",
   ];
   const aoa: (string | number)[][] = [
     [titulo],
@@ -85,6 +86,7 @@ export async function GET(request: NextRequest) {
       l.extratoCredito,
       l.diferenca,
       ROTULO_STATUS[l.status],
+      l.difAcumulada ?? "",
     ]),
   ];
 
@@ -92,7 +94,7 @@ export async function GET(request: NextRequest) {
   planilha["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: cabecalho.length - 1 } }];
 
   for (let r = 2; r < aoa.length; r++) {
-    for (const c of [5, 6, 7, 8]) {
+    for (const c of [5, 6, 7, 8, 10]) {
       const celula = planilha[XLSX.utils.encode_cell({ r, c })];
       if (celula && celula.t === "n") celula.z = FORMATO_MOEDA;
     }

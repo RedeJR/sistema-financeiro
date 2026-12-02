@@ -151,6 +151,14 @@ model TaxaCartao {
   // calculados pela taxa e prazo de crédito cadastrados aqui, em vez dos do
   // arquivo (ver src/lib/cartoes/antecipacao.ts).
   antecipacaoAutomatica     Boolean          @default(false)
+  // Repasse automático (ex: PagSeguro): a adquirente manda tudo que libera, num TED por dia útil pro banco do
+  // posto, em vez de o dinheiro ficar na conta dela. A liberação do dia D (dataPagamento) cai no banco no PRIMEIRO
+  // DIA ÚTIL DEPOIS de D (a de sexta, sábado e domingo cai junto na segunda). Vale pras liberações a partir desta
+  // data; null = sem repasse automático (a liberação cai no próprio dia, na conta da adquirente).
+  repasseAutomaticoDesde    DateTime?        @db.Date
+  // Dinheiro que já estava na conta da adquirente quando o repasse automático começou e foi junto no primeiro TED
+  // (entra no esperado desse dia) — sem isso o saldo acumulado nasce com essa diferença.
+  repasseAutomaticoSaldoInicial Decimal?     @db.Decimal(12, 2)
   ativo                     Boolean          @default(true)
   createdAt                 DateTime         @default(now())
   updatedAt                 DateTime         @updatedAt
@@ -192,6 +200,10 @@ model TransacaoCartao {
   // Nome do arquivo importado — rastreabilidade de onde a linha veio.
   arquivoOrigem        String
   importadoEm          DateTime         @default(now())
+  // Posto cuja conta na adquirente RECEBE o dinheiro desta venda, quando é diferente do posto da venda (maquininha
+  // emprestada: a venda é do Oliveira, mas a conta PagSeguro é a do Paineira e o repasse cai no banco dele). null =
+  // o próprio posto da venda. A conciliação de Recebimentos usa este campo; relatórios de vendas, não.
+  postoRecebedorId     String?
 
   // Dedupe por identificador da adquirente quando disponível (não bate
   // contra outras linhas com identificador nulo — NULL nunca é igual a NULL
@@ -236,6 +248,9 @@ model AntecipacaoCartao {
   // o dinheiro cai no banco como crédito da financeira, então a conciliação por adquirente não espera esse
   // crédito no dia do recebimento — só tira o valor dos dias antecipados. Null = a adquirente pagou.
   origem          String?
+  // Posto cuja conta na adquirente recebe o dinheiro, quando é diferente de `postoId` (ex: antecipação da parte do
+  // Oliveira nas maquininhas emprestadas do Paineira — a agenda é do Paineira). null = o próprio `postoId`.
+  postoRecebedorId String?
   createdAt       DateTime               @default(now())
   updatedAt       DateTime               @updatedAt
   // Quando a adquirente informa quanto foi antecipado de cada dia (Cielo:

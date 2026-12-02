@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import { calcularAjustesAntecipacao } from "./antecipacoes";
-import { paraProximoDiaUtilSeNecessario } from "./normalizar";
+import { paraProximoDiaUtilSeNecessario, proximoDiaUtil } from "./normalizar";
 
 export type StatusConciliacao = "CONCILIADO" | "DIVERGENTE" | "PENDENTE";
 export type AgrupamentoConciliacao = "recebimento" | "adquirente";
@@ -22,9 +22,19 @@ export type LinhaConciliacao = {
   extratoTotal: number;
   diferenca: number;
   status: StatusConciliacao;
+  // Adquirente com repasse automático (TED diário, ver TaxaCartao.repasseAutomaticoDesde): a diferença do dia sozinha
+  // não diz nada (o horário de corte do TED passa algumas centenas de reais de um dia pro outro), então o status vem
+  // do saldo acumulado — soma das diferenças desde o início do repasse automático dentro do período.
+  repasseAutomatico: boolean;
+  difAcumulada: number | null;
 };
 
 const TOLERANCIA = 0.05;
+
+// Quanto o saldo acumulado de um repasse automático pode andar pra mais ou pra menos sem virar divergência. Medido em
+// novembro/2026 (PagSeguro): o acumulado oscilou entre −R$ 430 e +R$ 2.083 no Oliveira, até R$ 465 no Goodbye e até
+// −R$ 2.640 no Paineira, sem nenhum erro real.
+export const TOLERANCIA_ACUMULADA_REPASSE = 3000;
 
 // Arredondamento: cada venda tem centavos de diferença entre o que a adquirente
 // calcula e o que cai (ex: Stone dá +-R$ 1 a 3 num dia de 150 vendas). Tolerância
@@ -81,8 +91,16 @@ export async function buscarConciliacaoCartoes(params: {
 
   const taxas = await prisma.taxaCartao.findMany({
     where: { postoId },
-    select: { adquirenteId: true, domicilioBancoId: true, grupoConciliacao: true },
+    select: { adquirenteId: true, domicilioBancoId: true, grupoConciliacao: true, repasseAutomaticoDesde: true, repasseAutomaticoSaldoInicial: true },
   });
+  // Repasse automático: a liberação do dia D cai no banco no primeiro dia útil DEPOIS de D (sexta, sábado e domingo
+  // caem juntas na segunda), a partir de `desde`. Antes disso (ou sem repasse automático) vale a regra de sempre.
+  const repasse = new Map(taxas.filter((t) => t.repasseAutomaticoDesde).map((t) => [t.adquirenteId, t]));
+  const dataEsperada = (adquirenteId: string, dataPagamento: Date): string => {
+    const r = repasse.get(adquirenteId);
+    if (r && dataPagamento >= r.repasseAutomaticoDesde!) return proximoDiaUtil(dataPagamento, 1).toISOString().slice(0, 10);
+    return dataDeCredito(dataPagamento);
+  };
 
   // Grupo de conciliação (ver TaxaCartao.grupoConciliacao): adquirentes do
   // posto com o mesmo grupo viram uma linha só. Ao filtrar por uma delas, o
@@ -110,7 +128,9 @@ export async function buscarConciliacaoCartoes(params: {
   const [transacoes, categorias] = await Promise.all([
     prisma.transacaoCartao.findMany({
       where: {
-        postoId,
+        // Recebimentos é sobre onde o dinheiro CAI: a venda de maquininha emprestada (lançada em outro posto) entra na
+        // conta do posto dono da conta na adquirente (postoRecebedorId), não na do posto da venda.
+        OR: [{ postoId, postoRecebedorId: null }, { postoRecebedorId: postoId }],
         [campoData]: { gte: inicioBusca, lte: dataFim },
         ...(adquirenteIdsEfetivos && adquirenteIdsEfetivos.length > 0 ? { adquirenteId: { in: adquirenteIdsEfetivos } } : {}),
       },
@@ -134,7 +154,7 @@ export async function buscarConciliacaoCartoes(params: {
   const gruposEsperado = new Map<string, { adquirente: string; adquirenteId: string; data: string; qtd: number; soma: number }>();
   for (const t of transacoes) {
     if (!t.dataPagamento || t.valorLiquido === null) continue;
-    const data = dataDeCredito(t.dataPagamento);
+    const data = dataEsperada(t.adquirenteId, t.dataPagamento);
     if (filtrarPor === "pagamento" && (data < inicioIso || data > fimIso)) continue; // cai no banco fora do período
     const chave = `${t.adquirenteId}|${data}`;
     const grupo = gruposEsperado.get(chave) ?? { adquirente: t.adquirente.nome, adquirenteId: t.adquirenteId, data, qtd: 0, soma: 0 };
@@ -149,19 +169,36 @@ export async function buscarConciliacaoCartoes(params: {
   // líquido como esperado e, nos dias do período antecipado, tira o valor
   // cheio — só faz sentido olhando por data de pagamento.
   if (filtrarPor === "pagamento") {
-    const ajustes = await calcularAjustesAntecipacao({ postoId, dataInicio, dataFim });
+    // Antecipação cadastrada em outro posto mas da agenda DESTE (maquininha emprestada) entra aqui; a deste posto que é
+    // da agenda de outro não.
+    const deOutrosPostos = await prisma.antecipacaoCartao.findMany({ where: { postoRecebedorId: postoId, NOT: { postoId } }, select: { postoId: true }, distinct: ["postoId"] });
+    const ajustesTodos = await calcularAjustesAntecipacao({ postoId: [postoId, ...deOutrosPostos.map((x) => x.postoId)], dataInicio, dataFim });
+    const ajustes = ajustesTodos.filter((a) => a.postoRecebedorId === postoId);
     for (const a of ajustes) {
       if (adquirenteIdsEfetivos && adquirenteIdsEfetivos.length > 0 && !adquirenteIdsEfetivos.includes(a.adquirenteId)) continue;
       // Adiantamento pago por financeira (Daycoval): o crédito cai no banco como "Antecipação Daycoval", não como
       // crédito da adquirente — então não entra no esperado dela; só vale a redução dos dias antecipados.
       if (a.delta > 0 && a.origem) continue;
       nomePorAdquirenteId.set(a.adquirenteId, a.adquirenteNome);
-      const dataAjuste = a.delta > 0 ? a.data : dataDeCredito(new Date(`${a.data}T00:00:00.000Z`));
+      const dataAjuste = a.delta > 0 ? a.data : dataEsperada(a.adquirenteId, new Date(`${a.data}T00:00:00.000Z`));
       const chave = `${a.adquirenteId}|${dataAjuste}`;
       const grupo = gruposEsperado.get(chave) ?? { adquirente: a.adquirenteNome, adquirenteId: a.adquirenteId, data: dataAjuste, qtd: 0, soma: 0 };
       grupo.soma += a.delta;
       gruposEsperado.set(chave, grupo);
     }
+  }
+
+  // Saldo que já estava na conta da adquirente quando o repasse automático começou: vai junto no primeiro TED.
+  for (const [adquirenteId, r] of repasse) {
+    if (!r.repasseAutomaticoSaldoInicial || Number(r.repasseAutomaticoSaldoInicial) === 0) continue;
+    const nome = nomePorAdquirenteId.get(adquirenteId);
+    if (!nome) continue; // sem vendas dessa adquirente no período
+    const dataPrimeiroRepasse = dataEsperada(adquirenteId, r.repasseAutomaticoDesde!);
+    if (filtrarPor === "pagamento" && (dataPrimeiroRepasse < inicioIso || dataPrimeiroRepasse > fimIso)) continue;
+    const chave = `${adquirenteId}|${dataPrimeiroRepasse}`;
+    const grupo = gruposEsperado.get(chave) ?? { adquirente: nome, adquirenteId, data: dataPrimeiroRepasse, qtd: 0, soma: 0 };
+    grupo.soma += Number(r.repasseAutomaticoSaldoInicial);
+    gruposEsperado.set(chave, grupo);
   }
 
   const adquirentesEnvolvidos = [...nomePorAdquirenteId.keys()];
@@ -295,7 +332,24 @@ export async function buscarConciliacaoCartoes(params: {
       extratoTotal,
       diferenca,
       status: calcularStatus(extratoTotal, diferenca, esperadoGrupo?.qtd ?? 0, nome),
+      repasseAutomatico: false,
+      difAcumulada: null,
     });
+  }
+
+  // Repasse automático: status pelo saldo acumulado (ver LinhaConciliacao.difAcumulada). Só as linhas a partir do dia
+  // do primeiro repasse; antes disso a adquirente segue a regra normal.
+  for (const [adquirenteId, r] of repasse) {
+    const inicio = dataEsperada(adquirenteId, r.repasseAutomaticoDesde!);
+    let acumulado = 0;
+    const doAdquirente = linhasDetalhadas.filter((l) => l.adquirenteId === adquirenteId && (l.data ?? "") >= inicio).sort((a, b) => (a.data ?? "").localeCompare(b.data ?? ""));
+    for (const l of doAdquirente) {
+      acumulado += l.diferenca;
+      l.repasseAutomatico = true;
+      l.difAcumulada = acumulado;
+      // Sem repasse no dia (ainda) continua PENDENTE; com repasse, vale o acumulado.
+      l.status = l.extratoTotal === 0 ? "PENDENTE" : Math.abs(acumulado) <= TOLERANCIA_ACUMULADA_REPASSE ? "CONCILIADO" : "DIVERGENTE";
+    }
   }
 
   // Junta as linhas das adquirentes do mesmo grupo, dia a dia.
@@ -304,7 +358,7 @@ export async function buscarConciliacaoCartoes(params: {
     const porGrupoDia = new Map<string, LinhaConciliacao>();
     for (const l of linhasDetalhadas) {
       const grupo = grupoPorAdquirenteId.get(l.adquirenteId);
-      if (!grupo) {
+      if (!grupo || l.repasseAutomatico) {
         semGrupo.push(l);
         continue;
       }
@@ -361,6 +415,11 @@ export async function buscarConciliacaoCartoes(params: {
     .map((g) => {
       const extratoTotal = g.extratoDebito + g.extratoCredito;
       const diferenca = extratoTotal - g.esperado;
+      // Período inteiro de um repasse automático: a diferença total é o próprio saldo acumulado.
+      if (g.repasseAutomatico) {
+        const status: StatusConciliacao = extratoTotal === 0 ? "PENDENTE" : Math.abs(diferenca) <= TOLERANCIA_ACUMULADA_REPASSE ? "CONCILIADO" : "DIVERGENTE";
+        return { ...g, extratoTotal, diferenca, status, difAcumulada: diferenca };
+      }
       return { ...g, extratoTotal, diferenca, status: calcularStatus(extratoTotal, diferenca, g.qtdVendas) };
     })
     .sort((a, b) => a.adquirente.localeCompare(b.adquirente));

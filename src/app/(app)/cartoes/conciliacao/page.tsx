@@ -287,12 +287,20 @@ export default async function ConciliacaoCartoesPage({
                     <td className="px-4 py-3">{l.adquirente}</td>
                     <td className="px-4 py-3 text-foreground/60">
                       {l.fontePrazo === "ARQUIVO" ? "Arquivo" : l.fontePrazo === "MISTO" ? "Arquivo + regra fixa" : "Sistema (regra fixa)"}
+                      {l.repasseAutomatico && <span className="block text-xs">repasse automático: TED no dia útil seguinte</span>}
                     </td>
                     <td className="px-4 py-3 text-right">{l.qtdVendas}</td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">{formatarMoeda(l.esperado)}</td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">{formatarMoeda(l.extratoDebito)}</td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">{formatarMoeda(l.extratoCredito)}</td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">{formatarMoeda(l.diferenca)}</td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      {formatarMoeda(l.diferenca)}
+                      {l.difAcumulada !== null && (
+                        <span className="block text-xs text-foreground/50" title="Soma das diferenças desde o início do repasse automático. O status vem dela, não da diferença do dia.">
+                          acumulado {formatarMoeda(l.difAcumulada)}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3">
                       <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${COR_STATUS[l.status]}`}>
                         {ROTULO_STATUS[l.status]}

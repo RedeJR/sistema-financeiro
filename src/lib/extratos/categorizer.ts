@@ -21,6 +21,9 @@ type Regra = { padrao: RegExp; categoria: string; tipoAdquirente?: "DEBITO" | "C
 
 const REGRAS_POR_BANCO: Record<CodigoParser, Regra[]> = {
   BRADESCO: [
+    // Repasse automático da PagSeguro: um TED por dia útil com tudo que ela liberou (débito, crédito e Pix juntos),
+    // por isso sem tipoAdquirente. Ver TaxaCartao.repasseAutomaticoDesde e a conciliação de cartões.
+    { padrao: /TED-TRANSF ELET DISPON REMET\.\s*PAGSEGURO INTERNET/i, categoria: "PAGSEGURO" },
     { padrao: /CIELO VDA CREDITO/i, categoria: "CIELO", tipoAdquirente: "CREDITO" },
     { padrao: /CIELO VDA DEBITO/i, categoria: "CIELO", tipoAdquirente: "DEBITO" },
     { padrao: /CIELO AMEX/i, categoria: "CIELO", tipoAdquirente: "CREDITO" },

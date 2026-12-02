@@ -49,6 +49,8 @@ export default async function NovaTaxaCartaoPage({
                 domicilioBancoId: null,
                 observacao: null,
                 grupoConciliacao: null,
+                repasseAutomaticoDesde: null,
+                repasseAutomaticoSaldoInicial: null,
                 antecipacaoAutomatica: false,
               }
             : undefined

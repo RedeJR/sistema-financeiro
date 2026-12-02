@@ -31,6 +31,8 @@ type Props = {
     observacao: string | null;
     grupoConciliacao: string | null;
     antecipacaoAutomatica: boolean;
+    repasseAutomaticoDesde: string | null; // AAAA-MM-DD
+    repasseAutomaticoSaldoInicial: string | null;
   };
   action: (state: ActionState, formData: FormData) => Promise<ActionState>;
 };
@@ -256,6 +258,35 @@ export function FormularioTaxaCartao({ postos, adquirentes, bancos, valoresInici
         só). Use quando o repasse de uma cai na conta de outra — ex: no Paineira, Stone, Getnet e Rede caem na
         conta Stone.
       </p>
+
+      <div className="space-y-3 rounded-lg border border-black/10 p-4 dark:border-white/15">
+        <p className="text-sm font-medium text-foreground/80">Repasse automático (opcional)</p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Campo
+            label="Repasse automático desde"
+            name="repasseAutomaticoDesde"
+            type="date"
+            defaultValue={v?.repasseAutomaticoDesde ?? undefined}
+          />
+          <Campo
+            label="Saldo que já estava na conta (R$)"
+            name="repasseAutomaticoSaldoInicial"
+            defaultValue={
+              v?.repasseAutomaticoSaldoInicial?.includes(",") ? v.repasseAutomaticoSaldoInicial : paraTextoEditavel(v?.repasseAutomaticoSaldoInicial ?? null)
+            }
+            placeholder="0,00"
+            inputMode="decimal"
+          />
+        </div>
+        <p className="text-xs text-foreground/50">
+          Pra adquirente que manda um TED por dia útil com tudo que liberou (ex: PagSeguro). Em Recebimentos, a
+          liberação do dia D passa a ser esperada no primeiro dia útil DEPOIS de D (a de sexta, sábado e domingo cai
+          junto na segunda), pras liberações a partir da data escolhida, e o status vem do saldo acumulado — o horário
+          de corte do TED passa algumas centenas de reais de um dia pro outro. O saldo é o que já estava na conta da
+          adquirente quando o repasse começou e foi junto no primeiro TED. Deixe a data em branco se o repasse não é
+          automático.
+        </p>
+      </div>
 
       <ErroFormulario mensagem={state?.error} />
       <div className="flex gap-2">

@@ -34,6 +34,8 @@ type DadoTransacao = {
   dataPagamento: Date | null;
   identificadorExterno: string | null;
   arquivoOrigem: string;
+  // Posto dono da conta na adquirente, quando a venda foi lançada em outro posto (maquininha emprestada).
+  postoRecebedorId?: string;
 };
 
 const TAMANHO_LOTE = 5000;
@@ -241,6 +243,9 @@ export async function importarTransacoesCartao(params: {
           dataPagamento: l.dataPagamento,
           identificadorExterno: l.identificadorExterno,
           arquivoOrigem: arq.nome,
+          // Maquininha emprestada: a venda é do outro posto, mas o arquivo (e a conta na adquirente, e o repasse
+          // pro banco) é do posto escolhido na tela.
+          ...(l.postoNomeForcado && postoIdLinha !== postoId ? { postoRecebedorId: postoId } : {}),
         };
         todosDados.push(dadoLinha);
         if (l.dedupePorHorario) dedupeSemTipo.add(dadoLinha);
