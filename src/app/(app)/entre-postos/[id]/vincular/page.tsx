@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { exigirPermissao } from "@/lib/auth";
 import { formatarMoeda } from "@/lib/dinheiro";
 import { sugerirCandidatosVinculo, type CandidatoLancamento } from "@/lib/entrePostos/vinculo";
+import { queryDosFiltros, urlDaLista, type FiltrosEntrePostosUrl } from "@/lib/entrePostos/filtros-url";
 import { vincularAoExtrato, desvincularDoExtrato } from "../../actions";
 
 function formatarData(d: Date): string {
@@ -87,9 +88,16 @@ function BlocoLado({
 
 export const metadata = { title: "Entre Postos - Vincular ao extrato" };
 
-export default async function VincularMovimentacaoPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function VincularMovimentacaoPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<FiltrosEntrePostosUrl>;
+}) {
   await exigirPermissao("ENTRE_POSTOS", "editar");
   const { id } = await params;
+  const voltarHref = urlDaLista(queryDosFiltros(await searchParams));
 
   const mov = await prisma.movimentacaoEntrePostos.findUnique({
     where: { id },
@@ -107,7 +115,7 @@ export default async function VincularMovimentacaoPage({ params }: { params: Pro
   return (
     <div className="space-y-6">
       <div>
-        <Link href="/entre-postos" className="text-sm text-foreground/60 underline">
+        <Link href={voltarHref} className="text-sm text-foreground/60 underline">
           ← Voltar pra Movimentações
         </Link>
         <h2 className="text-lg font-bold tracking-tight">

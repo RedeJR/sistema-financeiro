@@ -8,6 +8,7 @@ import { exigirPermissao } from "@/lib/auth";
 import { paraDecimalString } from "@/lib/dinheiro";
 import { isForeignKeyConstraintError, valoresDoFormulario, type ActionState } from "@/lib/form-state";
 import { vincularLancamento, desvincularLancamento } from "@/lib/entrePostos/vinculo";
+import { urlDaLista } from "@/lib/entrePostos/filtros-url";
 
 const ROTA = "/entre-postos";
 
@@ -82,7 +83,14 @@ export async function criarMovimentacao(_prev: ActionState, formData: FormData):
   redirect(ROTA);
 }
 
-export async function atualizarMovimentacao(id: string, _prev: ActionState, formData: FormData): Promise<ActionState> {
+// `retorno` é a query string dos filtros da lista (montada no servidor por queryDosFiltros), pra voltar
+// pra lista do jeito que a pessoa estava vendo.
+export async function atualizarMovimentacao(
+  id: string,
+  retorno: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
   await exigirPermissao("ENTRE_POSTOS", "editar");
   const parsed = lerFormulario(formData);
   if (!parsed.success) {
@@ -96,7 +104,7 @@ export async function atualizarMovimentacao(id: string, _prev: ActionState, form
   }
   revalidatePath(ROTA);
   revalidatePath(`${ROTA}/relacao-devedores`);
-  redirect(ROTA);
+  redirect(urlDaLista(retorno));
 }
 
 export async function excluirMovimentacao(formData: FormData) {

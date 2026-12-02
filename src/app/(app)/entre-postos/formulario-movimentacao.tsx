@@ -22,12 +22,13 @@ type Props = {
     observacao: string | null;
   };
   action: (state: ActionState, formData: FormData) => Promise<ActionState>;
+  voltarHref?: string;
 };
 
 const campoSelect =
   "rounded-md border border-black/15 bg-transparent px-3 py-2 text-sm outline-none focus:border-foreground/40 dark:border-white/20";
 
-export function FormularioMovimentacao({ postos, valoresIniciais, action }: Props) {
+export function FormularioMovimentacao({ postos, valoresIniciais, action, voltarHref = "/entre-postos" }: Props) {
   const [state, formAction] = useActionState<ActionState, FormData>(action, null);
   const formKey = useFormKey(state);
   const v = state?.values ?? valoresIniciais;
@@ -104,7 +105,7 @@ export function FormularioMovimentacao({ postos, valoresIniciais, action }: Prop
       <ErroFormulario mensagem={state?.error} />
       <div className="flex gap-2">
         <SubmitButton>Salvar</SubmitButton>
-        <Link href="/entre-postos" className="rounded-md px-4 py-2 text-sm text-foreground/70 hover:bg-black/5 dark:hover:bg-white/10">
+        <Link href={voltarHref} className="rounded-md px-4 py-2 text-sm text-foreground/70 hover:bg-black/5 dark:hover:bg-white/10">
           Cancelar
         </Link>
       </div>

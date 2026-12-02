@@ -8,6 +8,12 @@ import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
 import { listarMovimentacoes } from "@/lib/entrePostos/relatorios";
 import { rodarVinculoAutomaticoEntrePostos } from "@/lib/entrePostos/vinculo";
 import { padraoDoMes } from "@/lib/datas-padrao";
+import {
+  queryDosFiltros,
+  situacaoDaMovimentacao,
+  SITUACOES_VINCULO,
+  type FiltrosEntrePostosUrl,
+} from "@/lib/entrePostos/filtros-url";
 import { excluirMovimentacao } from "./actions";
 import { BOTAO_EDITAR, BOTAO_PRIMARIO, CABECALHO_TABELA, CAMPO, CARTAO } from "@/lib/estilo";
 
@@ -29,10 +35,14 @@ export const metadata = { title: "Entre Postos" };
 export default async function EntrePostosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ postoId?: string | string[]; de?: string; ate?: string }>;
+  searchParams: Promise<FiltrosEntrePostosUrl>;
 }) {
-  const { postoId, de: deUrl, ate: ateUrl } = await searchParams;
+  const { postoId, de: deUrl, ate: ateUrl, situacao } = await searchParams;
   const postoIds = paraLista(postoId);
+  const situacoes = paraLista(situacao).filter((s) => SITUACOES_VINCULO.some((x) => x.id === s));
+  // Repassado pros links de editar/vincular, pra a tela voltar com os mesmos filtros.
+  const queryFiltros = queryDosFiltros({ postoId: postoIds, de: deUrl, ate: ateUrl, situacao: situacoes });
+  const sufixoQuery = queryFiltros ? `?${queryFiltros}` : "";
   // Sem datas na URL abre no mês corrente (a lista inteira começava lá em outubro e o mês atual ficava no
   // fim). Quem esvazia as duas datas e filtra vê tudo.
   const periodo = padraoDoMes(deUrl, ateUrl);
@@ -46,7 +56,7 @@ export default async function EntrePostosPage({
     await rodarVinculoAutomaticoEntrePostos();
   }
 
-  const [postos, movimentacoes, podeEditar] = await Promise.all([
+  const [postos, todasMovimentacoes, podeEditar] = await Promise.all([
     prisma.posto.findMany({ where: { ativo: true }, orderBy: { nome: "asc" }, select: { id: true, nome: true } }),
     listarMovimentacoes({
       postoId: postoIds,
@@ -56,7 +66,11 @@ export default async function EntrePostosPage({
     podeEditarModulo("ENTRE_POSTOS"),
   ]);
 
-  const totalEmprestado = movimentacoes.filter((m) => m.tipo === "EMPRESTIMO").reduce((s, m) => s + m.valor, 0);
+  const movimentacoes = situacoes.length
+    ? todasMovimentacoes.filter((m) => situacoes.includes(situacaoDaMovimentacao(m)))
+    : todasMovimentacoes;
+
+  const totalEmprestado =movimentacoes.filter((m) => m.tipo === "EMPRESTIMO").reduce((s, m) => s + m.valor, 0);
   const totalDevolvido = movimentacoes.filter((m) => m.tipo === "DEVOLUCAO").reduce((s, m) => s + m.valor, 0);
 
   return (
@@ -83,6 +97,15 @@ export default async function EntrePostosPage({
             rotuloTodos="Todos os postos"
             selecionados={postoIds}
             itens={postos.map((p) => ({ id: p.id, nome: p.nome }))}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label className="text-foreground/60">Situação</label>
+          <SeletorDropdown
+            nome="situacao"
+            rotuloTodos="Todas as situações"
+            selecionados={situacoes}
+            itens={SITUACOES_VINCULO.map((s) => ({ id: s.id, nome: s.nome }))}
           />
         </div>
         <div className="flex flex-col gap-1">
@@ -115,7 +138,7 @@ export default async function EntrePostosPage({
         >
           Filtrar
         </button>
-        {(postoIds.length || deUrl || ateUrl) && (
+        {(postoIds.length || situacoes.length || deUrl || ateUrl) && (
           <Link href="/entre-postos" className="self-center text-foreground/60 underline">
             Limpar filtros
           </Link>
@@ -181,7 +204,7 @@ export default async function EntrePostosPage({
                   <td className="px-4 py-1.5 text-right whitespace-nowrap">{formatarMoeda(m.valor)}</td>
                   <td className="px-4 py-3">
                     <Link
-                      href={`/entre-postos/${m.id}/vincular`}
+                      href={`/entre-postos/${m.id}/vincular${sufixoQuery}`}
                       className={`rounded-full px-2 py-0.5 text-xs whitespace-nowrap ${
                         m.vinculadoOrigem && m.vinculadoDestino
                           ? "bg-[#E7F6EC] text-[#14693A] dark:bg-green-900/40 dark:text-green-400"
@@ -207,7 +230,7 @@ export default async function EntrePostosPage({
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
                         <Link
-                          href={`/entre-postos/${m.id}/editar`}
+                          href={`/entre-postos/${m.id}/editar${sufixoQuery}`}
                           className={BOTAO_EDITAR}
                         >
                           Editar
