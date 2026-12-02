@@ -14,6 +14,7 @@ import { parsePluxee } from "./pluxee";
 import { parseAlelo } from "./alelo";
 import { parseVr } from "./vr";
 import { parseBaratao } from "./baratao";
+import { parseValecard } from "./valecard";
 
 export type DefinicaoAdquirente = {
   nomeExibicao: string;
@@ -42,6 +43,7 @@ export const PARSERS: Record<string, DefinicaoAdquirente> = {
   NAIP: { nomeExibicao: "NAIP", multiPosto: false, parse: parseAlelo },
   VR: { nomeExibicao: "VR", multiPosto: "cnpj", parse: parseVr },
   BARATAO: { nomeExibicao: "BARATÃO", multiPosto: false, parse: parseBaratao },
+  VALECARD: { nomeExibicao: "VALECARD", multiPosto: false, parse: parseValecard },
 };
 
 // Reconhece a adquirente pelo nome do arquivo — mesma convenção que já era
@@ -64,6 +66,8 @@ const DETECCAO: [string, keyof typeof PARSERS][] = [
   ["ABASTECE", "ABASTECE_AI"],
   ["BARATAO", "BARATAO"],
   ["BARATÃO", "BARATAO"],
+  ["VALECARD", "VALECARD"],
+  ["VALE CARD", "VALECARD"],
   ["PREMMIA", "PREMMIA"],
   ["PREMIA", "PREMMIA"],
   ["PLUXEE", "PLUXEE"],
@@ -96,6 +100,7 @@ const ASSINATURAS: [string[], keyof typeof PARSERS][] = [
   [["CREDENCIADO", "DATA_REPASSE"], "SEMPARAR"],
   [["OFERTA É SUA", "LÍQUIDO A RECEBER"], "ABASTECE_AI"],
   [["VALOR REPASSE TOTAL", "TAXA BARATAO"], "BARATAO"],
+  [["DATA FIM PERÍODO", "VALOR TRANSAÇÃO", "MDR R$"], "VALECARD"],
   [["CÓDIGO TRANSAÇÃO", "FORMA DE PAGAMENTO"], "PREMMIA"],
   [["CONDIÇÃO DE RECEBIMENTO", "DATA PREVISTA DO CRÉDITO"], "PREMMIA"],
   [["REDE DE CAPTURA", "DATA DE PAGAMENTO"], "PLUXEE"],
