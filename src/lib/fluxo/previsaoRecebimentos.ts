@@ -26,7 +26,7 @@ import {
 // Só lê: não grava nada em vendas, extratos ou taxas.
 
 const MAQUININHAS = ["CIELO", "CIELO TEF", "CIELO ALUGUEL", "STONE", "PAGSEGURO", "REDE", "GETNET"];
-const CATEGORIAS_FORA_DO_FLUXO = new Set(["SAQPAY", "SEM PARAR", "ABASTECE AÍ", "PREMMIA", "BARATÃO"]);
+const CATEGORIAS_FORA_DO_FLUXO = new Set(["SAQPAY", "SEM PARAR", "ABASTECE AÍ", "PREMMIA", "BARATÃO", "PRIME"]);
 const SEMANAS_DE_HISTORICO = 4;
 const MAX_LAG_ESTIMADO = 5; // dias úteis; acima disso (crédito 30 dias) só vale o que já é conhecido
 const TOLERANCIA_ATIVA_DIAS = 10; // adquirente sem venda há mais que isso (vs. a mais recente) é considerada encerrada
