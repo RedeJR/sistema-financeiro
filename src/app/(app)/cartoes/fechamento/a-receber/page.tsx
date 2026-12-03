@@ -58,7 +58,9 @@ export default async function VendasAReceberPage({
 
       <p className="text-sm text-foreground/60 print:hidden">
         Valores de cartão que ainda vão cair na conta. Por data da venda: vendas feitas no período que não tinham sido
-        pagas até o último dia dele. Por data de recebimento: vendas cujo pagamento previsto cai dentro do período.
+        pagas até o último dia dele. Por data de recebimento: vendas cujo pagamento previsto cai dentro do período. Nos
+        postos com repasse automático da PagSeguro, o que a adquirente libera no último dia só cai no banco no dia útil
+        seguinte, então entra como a receber.
       </p>
 
       <form className={`${CARTAO} flex flex-wrap items-end gap-4 px-5 py-4 text-sm print:hidden`}>

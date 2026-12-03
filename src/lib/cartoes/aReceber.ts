@@ -1,7 +1,7 @@
 import "server-only";
 import { paraLista, emLista } from "@/lib/filtro-multiplo";
 import { prisma } from "@/lib/prisma";
-import { classificarModalidadeVenda, ehVendaEmDinheiro, ORDEM_MODALIDADE_VENDA, type ModalidadeVenda } from "./normalizar";
+import { classificarModalidadeVenda, ehVendaEmDinheiro, ORDEM_MODALIDADE_VENDA, proximoDiaUtil, type ModalidadeVenda } from "./normalizar";
 import { MAQUININHAS_COM_VOUCHER } from "./vouchersDuplicados";
 import { calcularAjustesAntecipacao, ehMaquininha } from "./antecipacoes";
 
@@ -86,8 +86,41 @@ export async function buscarVendasAReceber(params: {
   const semDataPorChave = new Map(semData.map((s) => [`${s.postoId}|${s.adquirenteId}|${s.tipoVenda}|${s.bandeira ?? ""}`, s._count._all]));
   const idPorNome = new Map(adquirentes.map((a) => [a.nome, a.id]));
 
+  // Repasse automático (ex: PagSeguro): o que a adquirente libera no dia D só cai no banco no primeiro dia útil DEPOIS
+  // de D (a conciliação já trata assim). Então a venda com dataPagamento no último dia do período (ou na sexta/fim de
+  // semana que cai na segunda seguinte) ainda não foi recebida de fato e entra como "a receber", mesmo com
+  // dataPagamento <= dataFim.
+  let gruposRepasse: typeof grupos = [];
+  if (base === "venda") {
+    const repasses = await prisma.taxaCartao.findMany({
+      where: { repasseAutomaticoDesde: { not: null }, ...emLista("postoId", postoIds), ...(adquirenteId ? { adquirenteId } : {}) },
+      select: { postoId: true, adquirenteId: true, repasseAutomaticoDesde: true },
+    });
+    if (repasses.length > 0) {
+      const janelaInicio = new Date(dataFim.getTime() - 5 * 86_400_000);
+      const fimIso = dataFim.toISOString().slice(0, 10);
+      const candidatos = await prisma.transacaoCartao.groupBy({
+        by: ["postoId", "adquirenteId", "tipoVenda", "bandeira", "dataPagamento"],
+        where: {
+          dataVenda: { gte: dataInicio, lte: dataFim },
+          AND: [
+            { dataPagamento: { gte: janelaInicio, lte: dataFim } },
+            { OR: repasses.map((r) => ({ postoId: r.postoId, adquirenteId: r.adquirenteId, dataPagamento: { gte: r.repasseAutomaticoDesde! } })) },
+          ],
+        },
+        _count: { _all: true },
+        _sum: { valorBruto: true, valorLiquido: true },
+        _min: { dataVenda: true },
+        _max: { dataVenda: true },
+      });
+      gruposRepasse = candidatos
+        .filter((c) => c.dataPagamento !== null && proximoDiaUtil(c.dataPagamento, 1).toISOString().slice(0, 10) > fimIso)
+        .map(({ dataPagamento: _dataPagamento, ...resto }) => resto) as unknown as typeof grupos;
+    }
+  }
+
   const linhas = new Map<string, LinhaAReceber>();
-  for (const g of grupos) {
+  for (const g of [...grupos, ...gruposRepasse]) {
     if (ehVendaEmDinheiro(g.tipoVenda)) continue;
     const nomeMaquina = nomeAdquirente.get(g.adquirenteId) ?? g.adquirenteId;
     // Voucher passado na maquininha (Stone, Rede...) é da emissora (Pluxee, VR): vai pra linha dela, e não pra
