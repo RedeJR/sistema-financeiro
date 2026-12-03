@@ -175,9 +175,50 @@ export async function buscarVendasAReceber(params: {
 
     const cortes = new Map<string, string>();
     const ajustes = await calcularAjustesAntecipacao({ postoId, dataInicio: diaSeguinte, dataFim: doisAnosDepois, cortes });
-    for (const a of ajustes) {
-      if (a.delta >= 0) continue; // só as reduções (dinheiro já antecipado), não o dia do recebimento em si
-      if (adquirenteId && a.adquirenteId !== adquirenteId) continue;
+
+    // A antecipação tira o valor do DIA DE PAGAMENTO inteiro, mas esse dia pode ter vendas de fora do período pedido
+    // (ex: pagamento de 01/12 é de venda de 31/10; pedindo novembro, nada dele é do período). A antecipação paga as
+    // vendas mais antigas primeiro, então o que ela tira de cada dia vai primeiro pras vendas ANTERIORES ao período e só
+    // o que sobra desconta do período (limitado ao que o período tem naquele dia). Sem isso a antecipação "come" venda
+    // que não é do período e a linha zera (visto no crédito da Cielo do Sinergia, que vence em 31/12 e ficou sem saldo).
+    const reducoes = ajustes.filter((a) => a.delta < 0 && (!adquirenteId || a.adquirenteId === adquirenteId));
+    const anterioresPorDia = new Map<string, number>(); // líquido de vendas anteriores ao período, por posto|adquirente|dia
+    const doPeriodoPorDia = new Map<string, number>(); // líquido de vendas do período, por posto|adquirente|dia
+    if (reducoes.length > 0) {
+      const postosAj = [...new Set(reducoes.map((a) => a.postoId))];
+      const adqsAj = [...new Set(reducoes.map((a) => a.adquirenteId))];
+      const baseDia = { postoId: { in: postosAj }, adquirenteId: { in: adqsAj }, dataPagamento: { gt: dataFim }, valorLiquido: { not: null } };
+      const [anteriores, doPeriodo] = await Promise.all([
+        prisma.transacaoCartao.groupBy({ by: ["postoId", "adquirenteId", "tipoVenda", "dataPagamento"], where: { ...baseDia, dataVenda: { lt: dataInicio } }, _sum: { valorLiquido: true } }),
+        prisma.transacaoCartao.groupBy({ by: ["postoId", "adquirenteId", "tipoVenda", "dataPagamento"], where: { ...baseDia, dataVenda: { gte: dataInicio, lte: dataFim } }, _sum: { valorLiquido: true } }),
+      ]);
+      // Maquininha: a antecipação atinge só o crédito (mesma regra de calcularAjustesAntecipacao).
+      const somar = (linhasDia: typeof doPeriodo, destino: Map<string, number>) => {
+        for (const l of linhasDia) {
+          if (!l.dataPagamento) continue;
+          const n = nomeAdquirente.get(l.adquirenteId) ?? "";
+          if (ehMaquininha(n) && classificarModalidadeVenda(l.tipoVenda, n) !== "CREDITO") continue;
+          const k = `${l.postoId}|${l.adquirenteId}|${l.dataPagamento.toISOString().slice(0, 10)}`;
+          destino.set(k, (destino.get(k) ?? 0) + Number(l._sum.valorLiquido ?? 0));
+        }
+      };
+      somar(anteriores, anterioresPorDia);
+      somar(doPeriodo, doPeriodoPorDia);
+    }
+
+    for (const a0 of reducoes) {
+      const kDia = `${a0.postoId}|${a0.adquirenteId}|${a0.data}`;
+      const tirado = -a0.delta; // líquido que a antecipação tirou desse dia
+      // Vários contratos podem atingir o mesmo dia: cada um consome o que sobrou dele.
+      const anteriores = anterioresPorDia.get(kDia) ?? 0;
+      const usadoAnteriores = Math.min(anteriores, tirado);
+      anterioresPorDia.set(kDia, anteriores - usadoAnteriores);
+      const capacidadeDoPeriodo = doPeriodoPorDia.get(kDia) ?? 0;
+      const paraOPeriodo = Math.min(tirado - usadoAnteriores, capacidadeDoPeriodo);
+      doPeriodoPorDia.set(kDia, capacidadeDoPeriodo - Math.max(0, paraOPeriodo));
+      if (paraOPeriodo <= 0) continue; // a antecipação desse dia só pegou venda de fora do período
+      const fator = paraOPeriodo / tirado;
+      const a = { ...a0, delta: a0.delta * fator, deltaBruto: a0.deltaBruto * fator };
       const chave = `${a.postoId}|${a.adquirenteId}|CREDITO`;
       // Adquirente sem modalidade (Abastece Aí, Pluxee...) pode ter as vendas classificadas como
       // débito — a antecipação atinge a linha dela seja qual for a modalidade.
