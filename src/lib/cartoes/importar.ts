@@ -97,6 +97,49 @@ async function preencherLiquidoAusente(linhas: DadoTransacao[]): Promise<number>
   return atualizados;
 }
 
+// Venda já gravada sem data de pagamento (ex: Cielo não informa a "Data prevista do pagamento" das vendas mais
+// recentes): reimportar o arquivo depois, já com a data, preenche só essa data — nunca troca uma data existente.
+async function preencherDataPagamentoAusente(linhas: DadoTransacao[]): Promise<number> {
+  const candidatas = linhas.filter((d) => d.identificadorExterno !== null && d.dataPagamento !== null);
+  const porAdquirente = new Map<string, DadoTransacao[]>();
+  for (const d of candidatas) porAdquirente.set(d.adquirenteId, [...(porAdquirente.get(d.adquirenteId) ?? []), d]);
+  let atualizados = 0;
+  for (const [adquirenteId, grupo] of porAdquirente) {
+    for (let i = 0; i < grupo.length; i += 2000) {
+      const bloco = grupo.slice(i, i + 2000);
+      const existentes = await prisma.transacaoCartao.findMany({
+        where: {
+          dataPagamento: null,
+          adquirenteId,
+          postoId: { in: [...new Set(bloco.map((d) => d.postoId))] },
+          identificadorExterno: { in: bloco.map((d) => d.identificadorExterno!) },
+        },
+        select: { id: true, postoId: true, identificadorExterno: true },
+      });
+      if (existentes.length === 0) continue;
+      const porChave = new Map(bloco.map((d) => [`${d.postoId}|${d.identificadorExterno}`, d]));
+      const ids: string[] = [];
+      const pagamentos: string[] = [];
+      for (const e of existentes) {
+        const d = porChave.get(`${e.postoId}|${e.identificadorExterno}`);
+        if (!d?.dataPagamento) continue;
+        ids.push(e.id);
+        pagamentos.push(d.dataPagamento.toISOString().slice(0, 10));
+      }
+      if (ids.length === 0) continue;
+      await prisma.$executeRaw`
+        UPDATE transacoes_cartao t
+        SET "dataPagamento" = v.pg::date
+        FROM (
+          SELECT unnest(${ids}::text[]) AS id, unnest(${pagamentos}::text[]) AS pg
+        ) v
+        WHERE t.id = v.id AND t."dataPagamento" IS NULL`;
+      atualizados += ids.length;
+    }
+  }
+  return atualizados;
+}
+
 // Vendas já gravadas antes de o sistema guardar a bandeira: reimportar o arquivo preenche só a bandeira delas
 // (por posto, adquirente e identificador), sem criar nada novo.
 async function preencherBandeiraAusente(linhas: DadoTransacao[]): Promise<number> {
@@ -491,6 +534,7 @@ export async function importarTransacoesCartao(params: {
       }
 
       const atualizados = await preencherLiquidoAusente(dadosParaGravar);
+      const datasPreenchidas = await preencherDataPagamentoAusente(dadosParaGravar);
       await preencherBandeiraAusente(dadosParaGravar);
 
       let gravadosTotal = 0;
@@ -504,6 +548,7 @@ export async function importarTransacoesCartao(params: {
       const gravado = { count: gravadosTotal };
 
       const partes: string[] = [];
+      if (datasPreenchidas > 0) partes.push(`${datasPreenchidas} venda(s) que estavam sem data de pagamento ficaram com a data do arquivo`);
       if (ADQUIRENTES_DE_VOUCHER_DUPLICADO.has(definicao.nomeExibicao)) {
         const removidas = await removerVouchersDuplicadosDasMaquininhas([...new Set(dados.map((d) => d.postoId))]);
         if (removidas > 0) partes.push(`${removidas} venda(s) de voucher da maquininha removida(s) por já constarem no relatório do voucher`);
