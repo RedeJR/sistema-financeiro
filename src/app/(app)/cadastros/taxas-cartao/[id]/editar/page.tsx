@@ -50,6 +50,7 @@ export default async function EditarTaxaCartaoPage({ params }: { params: Promise
           grupoConciliacao: taxa.grupoConciliacao,
           antecipacaoAutomatica: taxa.antecipacaoAutomatica,
           repasseAutomaticoDesde: taxa.repasseAutomaticoDesde ? taxa.repasseAutomaticoDesde.toISOString().slice(0, 10) : null,
+          repasseAutomaticoAte: taxa.repasseAutomaticoAte ? taxa.repasseAutomaticoAte.toISOString().slice(0, 10) : null,
           repasseAutomaticoSaldoInicial: taxa.repasseAutomaticoSaldoInicial?.toString() ?? null,
         }}
       />

@@ -50,6 +50,7 @@ export default async function NovaTaxaCartaoPage({
                 observacao: null,
                 grupoConciliacao: null,
                 repasseAutomaticoDesde: null,
+                repasseAutomaticoAte: null,
                 repasseAutomaticoSaldoInicial: null,
                 antecipacaoAutomatica: false,
               }

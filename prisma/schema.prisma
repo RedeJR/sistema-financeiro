@@ -159,6 +159,10 @@ model TaxaCartao {
   // Dinheiro que já estava na conta da adquirente quando o repasse automático começou e foi junto no primeiro TED
   // (entra no esperado desse dia) — sem isso o saldo acumulado nasce com essa diferença.
   repasseAutomaticoSaldoInicial Decimal?     @db.Decimal(12, 2)
+  // Última liberação (dataPagamento) que ainda vai pelo repasse automático; as de depois voltam à regra normal
+  // (caem no próprio dia). Null = continua valendo. Caso do Paineira em 07/12/2026: o PagSeguro passou a cair na
+  // conta Stone no mesmo dia, e o histórico de novembro (TED no Bradesco) não podia mudar.
+  repasseAutomaticoAte      DateTime?        @db.Date
   ativo                     Boolean          @default(true)
   createdAt                 DateTime         @default(now())
   updatedAt                 DateTime         @updatedAt

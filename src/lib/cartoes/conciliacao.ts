@@ -91,14 +91,14 @@ export async function buscarConciliacaoCartoes(params: {
 
   const taxas = await prisma.taxaCartao.findMany({
     where: { postoId },
-    select: { adquirenteId: true, domicilioBancoId: true, grupoConciliacao: true, repasseAutomaticoDesde: true, repasseAutomaticoSaldoInicial: true },
+    select: { adquirenteId: true, domicilioBancoId: true, grupoConciliacao: true, repasseAutomaticoDesde: true, repasseAutomaticoSaldoInicial: true, repasseAutomaticoAte: true },
   });
   // Repasse automático: a liberação do dia D cai no banco no primeiro dia útil DEPOIS de D (sexta, sábado e domingo
   // caem juntas na segunda), a partir de `desde`. Antes disso (ou sem repasse automático) vale a regra de sempre.
   const repasse = new Map(taxas.filter((t) => t.repasseAutomaticoDesde).map((t) => [t.adquirenteId, t]));
   const dataEsperada = (adquirenteId: string, dataPagamento: Date): string => {
     const r = repasse.get(adquirenteId);
-    if (r && dataPagamento >= r.repasseAutomaticoDesde!) return proximoDiaUtil(dataPagamento, 1).toISOString().slice(0, 10);
+    if (r && dataPagamento >= r.repasseAutomaticoDesde! && (!r.repasseAutomaticoAte || dataPagamento <= r.repasseAutomaticoAte)) return proximoDiaUtil(dataPagamento, 1).toISOString().slice(0, 10);
     return dataDeCredito(dataPagamento);
   };
 
@@ -172,7 +172,9 @@ export async function buscarConciliacaoCartoes(params: {
     // Antecipação cadastrada em outro posto mas da agenda DESTE (maquininha emprestada) entra aqui; a deste posto que é
     // da agenda de outro não.
     const deOutrosPostos = await prisma.antecipacaoCartao.findMany({ where: { postoRecebedorId: postoId, NOT: { postoId } }, select: { postoId: true }, distinct: ["postoId"] });
-    const ajustesTodos = await calcularAjustesAntecipacao({ postoId: [postoId, ...deOutrosPostos.map((x) => x.postoId)], dataInicio, dataFim });
+    // Mesmo recuo das vendas: o que foi antecipado do sábado/domingo antes do período precisa ser descontado no dia em
+    // que o resto dele cai (olhando só a segunda 07/12, o fim de semana antecipado ficava no esperado).
+    const ajustesTodos = await calcularAjustesAntecipacao({ postoId: [postoId, ...deOutrosPostos.map((x) => x.postoId)], dataInicio: inicioBusca, dataFim });
     const ajustes = ajustesTodos.filter((a) => a.postoRecebedorId === postoId);
     for (const a of ajustes) {
       if (adquirenteIdsEfetivos && adquirenteIdsEfetivos.length > 0 && !adquirenteIdsEfetivos.includes(a.adquirenteId)) continue;
@@ -181,6 +183,7 @@ export async function buscarConciliacaoCartoes(params: {
       if (a.delta > 0 && a.origem) continue;
       nomePorAdquirenteId.set(a.adquirenteId, a.adquirenteNome);
       const dataAjuste = a.delta > 0 ? a.data : dataEsperada(a.adquirenteId, new Date(`${a.data}T00:00:00.000Z`));
+      if (dataAjuste < inicioIso || dataAjuste > fimIso) continue; // como as vendas: só o que cai no banco no período
       const chave = `${a.adquirenteId}|${dataAjuste}`;
       const grupo = gruposEsperado.get(chave) ?? { adquirente: a.adquirenteNome, adquirenteId: a.adquirenteId, data: dataAjuste, qtd: 0, soma: 0 };
       grupo.soma += a.delta;
@@ -341,8 +344,10 @@ export async function buscarConciliacaoCartoes(params: {
   // do primeiro repasse; antes disso a adquirente segue a regra normal.
   for (const [adquirenteId, r] of repasse) {
     const inicio = dataEsperada(adquirenteId, r.repasseAutomaticoDesde!);
+    // Depois do fim do repasse automático o dia volta a valer sozinho.
+    const fimRepasse = r.repasseAutomaticoAte?.toISOString().slice(0, 10) ?? "9999-12-31";
     let acumulado = 0;
-    const doAdquirente = linhasDetalhadas.filter((l) => l.adquirenteId === adquirenteId && (l.data ?? "") >= inicio).sort((a, b) => (a.data ?? "").localeCompare(b.data ?? ""));
+    const doAdquirente = linhasDetalhadas.filter((l) => l.adquirenteId === adquirenteId && (l.data ?? "") >= inicio && (l.data ?? "") <= fimRepasse).sort((a, b) => (a.data ?? "").localeCompare(b.data ?? ""));
     for (const l of doAdquirente) {
       acumulado += l.diferenca;
       l.repasseAutomatico = true;

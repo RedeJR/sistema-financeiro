@@ -94,7 +94,7 @@ export async function buscarVendasAReceber(params: {
   if (base === "venda") {
     const repasses = await prisma.taxaCartao.findMany({
       where: { repasseAutomaticoDesde: { not: null }, ...emLista("postoId", postoIds), ...(adquirenteId ? { adquirenteId } : {}) },
-      select: { postoId: true, adquirenteId: true, repasseAutomaticoDesde: true },
+      select: { postoId: true, adquirenteId: true, repasseAutomaticoDesde: true, repasseAutomaticoAte: true },
     });
     if (repasses.length > 0) {
       const janelaInicio = new Date(dataFim.getTime() - 5 * 86_400_000);
@@ -105,7 +105,7 @@ export async function buscarVendasAReceber(params: {
           dataVenda: { gte: dataInicio, lte: dataFim },
           AND: [
             { dataPagamento: { gte: janelaInicio, lte: dataFim } },
-            { OR: repasses.map((r) => ({ postoId: r.postoId, adquirenteId: r.adquirenteId, dataPagamento: { gte: r.repasseAutomaticoDesde! } })) },
+            { OR: repasses.map((r) => ({ postoId: r.postoId, adquirenteId: r.adquirenteId, dataPagamento: { gte: r.repasseAutomaticoDesde!, ...(r.repasseAutomaticoAte ? { lte: r.repasseAutomaticoAte } : {}) } })) },
           ],
         },
         _count: { _all: true },

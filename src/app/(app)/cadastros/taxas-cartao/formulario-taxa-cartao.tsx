@@ -32,6 +32,7 @@ type Props = {
     grupoConciliacao: string | null;
     antecipacaoAutomatica: boolean;
     repasseAutomaticoDesde: string | null; // AAAA-MM-DD
+    repasseAutomaticoAte: string | null; // AAAA-MM-DD
     repasseAutomaticoSaldoInicial: string | null;
   };
   action: (state: ActionState, formData: FormData) => Promise<ActionState>;
@@ -269,6 +270,12 @@ export function FormularioTaxaCartao({ postos, adquirentes, bancos, valoresInici
             defaultValue={v?.repasseAutomaticoDesde ?? undefined}
           />
           <Campo
+            label="Repasse automático até (opcional)"
+            name="repasseAutomaticoAte"
+            type="date"
+            defaultValue={v?.repasseAutomaticoAte ?? undefined}
+          />
+          <Campo
             label="Saldo que já estava na conta (R$)"
             name="repasseAutomaticoSaldoInicial"
             defaultValue={
@@ -283,8 +290,9 @@ export function FormularioTaxaCartao({ postos, adquirentes, bancos, valoresInici
           liberação do dia D passa a ser esperada no primeiro dia útil DEPOIS de D (a de sexta, sábado e domingo cai
           junto na segunda), pras liberações a partir da data escolhida, e o status vem do saldo acumulado — o horário
           de corte do TED passa algumas centenas de reais de um dia pro outro. O saldo é o que já estava na conta da
-          adquirente quando o repasse começou e foi junto no primeiro TED. Deixe a data em branco se o repasse não é
-          automático.
+          adquirente quando o repasse começou e foi junto no primeiro TED. Preencha o &quot;até&quot; com a última
+          liberação que foi por TED quando o repasse parar: as seguintes voltam a ser esperadas no próprio dia. Deixe o
+          &quot;desde&quot; em branco se o repasse nunca foi automático.
         </p>
       </div>
 
