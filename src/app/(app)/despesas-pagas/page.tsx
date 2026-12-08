@@ -11,6 +11,7 @@ import {
   rodarConciliacaoAutomatica,
   statusConciliacaoPorGrupo,
   conferenciaTotalDiario,
+  lancadoAMaiorQueExtrato,
   type StatusConciliacaoGrupo,
 } from "@/lib/conciliacao";
 import { desfazerPagamento } from "./actions";
@@ -144,7 +145,7 @@ export default async function DespesasPagasPage({
     await rodarConciliacaoAutomatica(postoIds, bancoId || undefined);
   }
 
-  const [contas, postos, fornecedores, gruposPlanoConta, bancos, conferenciaDiaria] = await Promise.all([
+  const [contas, postos, fornecedores, gruposPlanoConta, bancos, conferenciaDiaria, lancadoAMaior] = await Promise.all([
     buscarDespesasPagas(filtros),
     prisma.posto.findMany({ where: { ativo: true }, orderBy: { nome: "asc" } }),
     prisma.fornecedor.findMany({ where: { ativo: true }, orderBy: { nome: "asc" } }),
@@ -163,11 +164,11 @@ export default async function DespesasPagasPage({
     // em 08/10/2026 ("tira os avisos da conciliação de despesas do mês 08").
     // Escolhendo "Pago de", dá pra olhar um mês anterior de propósito.
     conferenciaTotalDiario({ postoId: postoIds, de: padrao ? "2026-09-01" : de || "2026-09-01", ate: padrao ? undefined : ate }),
+    // Lançado a mais que o extrato (lembrete laranja). Nunca antes de 01/10/2026, mesmo filtrando uma data
+    // anterior (pedido da usuária em 08/12/2026: "somente a partir do mês 10").
+    lancadoAMaiorQueExtrato({ postoId: postoIds, bancoId: bancoId || undefined, de: !padrao && de && de > "2026-10-01" ? de : "2026-10-01", ate: padrao ? undefined : ate }),
   ]);
-  // Só o que falta lançar (extrato > despesas) — o caso que a usuária pediu
-  // pra avisar. O outro sentido (despesa > extrato) já aparece como
-  // "Divergente" no badge de cada grupo existente, não precisa duplicar
-  // aviso aqui.
+  // Só o que falta lançar (extrato > despesas). O outro sentido (despesa > extrato) tem o lembrete próprio, por banco.
   const diasPendentes = conferenciaDiaria.filter((l) => l.diferenca < -0.005);
 
   const temFiltro = Boolean(postoIds.length || fornecedorId || planoContaId || bancoId || de || ate || q || statusFiltro);
@@ -389,6 +390,18 @@ export default async function DespesasPagasPage({
               ⚠️ Atenção — pendente lançamento(s) do dia {formatarData(l.data)} no Posto {l.postoNome} — o extrato
               mostra {formatarMoeda(l.totalExtratoDespesasPagas)} em &quot;Despesas Pagas&quot; nesse dia, mas só{" "}
               {formatarMoeda(l.totalContasPagas)} está lançado aqui (faltam {formatarMoeda(Math.abs(l.diferenca))}).
+            </p>
+          ))}
+        </div>
+      )}
+
+      {lancadoAMaior.length > 0 && (
+        <div className="space-y-1.5 rounded-md border border-orange-300 bg-orange-100 px-3 py-2 dark:border-orange-800 dark:bg-orange-950/40">
+          {lancadoAMaior.map((l) => (
+            <p key={`${l.postoId}|${l.bancoId}|${l.data.toISOString()}`} className="text-sm text-orange-800 dark:text-orange-400">
+              🔶 Lembrete — valor lançado a mais no dia {formatarData(l.data)} no Posto {l.postoNome} ({l.bancoNome}) —
+              está lançado {formatarMoeda(l.totalContasPagas)} aqui, mas o extrato mostra{" "}
+              {formatarMoeda(l.totalExtratoDespesasPagas)} em &quot;Despesas Pagas&quot; ({formatarMoeda(l.diferenca)} a mais).
             </p>
           ))}
         </div>

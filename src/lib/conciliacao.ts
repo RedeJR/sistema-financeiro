@@ -146,8 +146,8 @@ function chaveGrupo(postoId: string, bancoId: string, dataIso: string): string {
 
 export async function statusConciliacaoPorGrupo(
   grupos: GrupoParaStatus[]
-): Promise<Map<string, { status: StatusConciliacaoGrupo }>> {
-  const resultado = new Map<string, { status: StatusConciliacaoGrupo }>();
+): Promise<Map<string, { status: StatusConciliacaoGrupo; totalExtrato: number }>> {
+  const resultado = new Map<string, { status: StatusConciliacaoGrupo; totalExtrato: number }>();
   if (grupos.length === 0) return resultado;
 
   const postoIds = [...new Set(grupos.map((g) => g.postoId))];
@@ -226,16 +226,16 @@ export async function statusConciliacaoPorGrupo(
   for (const g of grupos) {
     const k = chaveGrupo(g.postoId, g.bancoId, g.data.toISOString());
     let status: StatusConciliacaoGrupo;
+    // totalExtratoPorChave é a soma COM SINAL (débito negativo) — o abs()
+    // é só na hora de comparar com o total de despesas (sempre positivo).
+    const totalExtrato = Math.abs(totalExtratoPorChave.get(k) ?? 0);
     if (!existeExtratoPorChave.has(k)) {
       status = "NAO_CONCILIADO";
     } else {
       const totalDespesas = g.despesas.reduce((soma, d) => soma + d.valor, 0);
-      // totalExtratoPorChave é a soma COM SINAL (débito negativo) — o abs()
-      // é só na hora de comparar com o total de despesas (sempre positivo).
-      const totalExtrato = Math.abs(totalExtratoPorChave.get(k) ?? 0);
       status = Math.abs(totalDespesas - totalExtrato) < 0.01 ? "CONCILIADO" : "DIVERGENTE";
     }
-    resultado.set(g.chave, { status });
+    resultado.set(g.chave, { status, totalExtrato });
   }
 
   return resultado;
@@ -782,6 +782,84 @@ export async function conferenciaTotalDiario(params: {
     };
   });
 
+  linhas.sort((x, y) => y.data.getTime() - x.data.getTime() || x.postoNome.localeCompare(y.postoNome));
+  return linhas;
+}
+
+// Sentido contrário da conferência acima: lançado em Despesas Pagas MAIOR que o extrato (pedido da usuária,
+// 08/12/2026). Aqui a comparação é por dia+posto+BANCO, a mesma do selo "Divergente", e só onde o extrato daquele
+// banco já foi importado — pelo total do dia, toda despesa de banco sem extrato (dinheiro, conta ainda não
+// importada) apareceria como "a mais".
+export type LinhaLancadoAMaior = {
+  postoId: string;
+  postoNome: string;
+  bancoId: string;
+  bancoNome: string;
+  data: Date;
+  totalContasPagas: number;
+  totalExtratoDespesasPagas: number;
+  diferenca: number;
+};
+
+export async function lancadoAMaiorQueExtrato(params: {
+  postoId?: string | string[];
+  bancoId?: string;
+  de?: string; // "YYYY-MM-DD"
+  ate?: string;
+}): Promise<LinhaLancadoAMaior[]> {
+  const { postoId, bancoId, de, ate } = params;
+  const postoIds = paraLista(postoId);
+  const dataUTC = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
+  const [contasPagas, postos, bancos] = await Promise.all([
+    prisma.contaAPagar.findMany({
+      where: {
+        paga: true,
+        combustivel: false,
+        bancoPagamentoId: bancoId ? bancoId : { not: null },
+        ...(postoIds.length ? { OR: [{ postoPagamentoId: { in: postoIds } }, { postoPagamentoId: null, postoId: { in: postoIds } }] } : {}),
+        dataPagamento: { not: null, ...(de ? { gte: dataUTC(de) } : {}), ...(ate ? { lte: dataUTC(ate) } : {}) },
+      },
+      select: { id: true, postoId: true, postoPagamentoId: true, bancoPagamentoId: true, dataPagamento: true, valor: true },
+    }),
+    prisma.posto.findMany({ select: { id: true, nome: true } }),
+    prisma.banco.findMany({ select: { id: true, nome: true } }),
+  ]);
+
+  const grupos = new Map<string, GrupoParaStatus>();
+  for (const c of contasPagas) {
+    const pagador = c.postoPagamentoId ?? c.postoId;
+    const chave = chaveGrupo(pagador, c.bancoPagamentoId!, c.dataPagamento!.toISOString());
+    let g = grupos.get(chave);
+    if (!g) {
+      g = { chave, postoId: pagador, bancoId: c.bancoPagamentoId!, data: c.dataPagamento!, despesas: [] };
+      grupos.set(chave, g);
+    }
+    g.despesas.push({ id: c.id, valor: Number(c.valor) });
+  }
+
+  const status = await statusConciliacaoPorGrupo([...grupos.values()]);
+  const nomePosto = new Map(postos.map((p) => [p.id, p.nome]));
+  const nomeBanco = new Map(bancos.map((b) => [b.id, b.nome]));
+
+  const linhas: LinhaLancadoAMaior[] = [];
+  for (const g of grupos.values()) {
+    const s = status.get(g.chave);
+    if (s?.status !== "DIVERGENTE") continue;
+    const totalContasPagas = g.despesas.reduce((soma, d) => soma + d.valor, 0);
+    const diferenca = Math.round((totalContasPagas - s.totalExtrato) * 100) / 100;
+    if (diferenca < 0.01) continue;
+    linhas.push({
+      postoId: g.postoId,
+      postoNome: nomePosto.get(g.postoId) ?? "—",
+      bancoId: g.bancoId,
+      bancoNome: nomeBanco.get(g.bancoId) ?? "—",
+      data: g.data,
+      totalContasPagas,
+      totalExtratoDespesasPagas: s.totalExtrato,
+      diferenca,
+    });
+  }
   linhas.sort((x, y) => y.data.getTime() - x.data.getTime() || x.postoNome.localeCompare(y.postoNome));
   return linhas;
 }
