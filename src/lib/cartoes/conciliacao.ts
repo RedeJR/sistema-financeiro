@@ -221,8 +221,13 @@ export async function buscarConciliacaoCartoes(params: {
   // que caiu no banco ANTES da primeira venda esperada (ex: recebimento de
   // vendas de um mês que não foi importado) some da tela e a diferença fica
   // parecendo menor do que é.
+  // O extrato também recua (inicioBusca): o crédito de sábado/domingo/feriado anterior ao período só cai no banco no
+  // primeiro dia útil dele (como as vendas acima) — sem isso, 01/11 a 30/11 deixava de fora o extrato de sábado 31/10 e
+  // o esperado desse fim de semana ficava sem par em 03/11 (Oliveira PagSeguro: −R$ 41.083,87 que não existia).
   const dataMinExtrato =
-    filtrarPor === "pagamento" || datasEsperado.length === 0
+    filtrarPor === "pagamento"
+      ? inicioBusca
+      : datasEsperado.length === 0
       ? dataInicio
       : new Date(`${datasEsperado.reduce((a, b) => (a < b ? a : b))}T00:00:00.000Z`);
   const dataMaxExtrato =
@@ -247,6 +252,7 @@ export async function buscarConciliacaoCartoes(params: {
     const nomeAdquirente = categoriaIdParaNome.get(l.categoriaId ?? "");
     if (!nomeAdquirente) continue;
     const data = dataDeCredito(l.data);
+    if (filtrarPor === "pagamento" && (data < inicioIso || data > fimIso)) continue; // cai no banco fora do período
     const chave = `${nomeAdquirente}|${data}`;
     const atual = nomeParaExtrato.get(chave) ?? { debito: 0, credito: 0 };
     if (l.tipoAdquirente === "DEBITO") atual.debito += Number(l.valor);
@@ -290,6 +296,7 @@ export async function buscarConciliacaoCartoes(params: {
         const nomeAdquirente = bancoIdParaAdquirenteNome.get(l.bancoId);
         if (!nomeAdquirente) continue;
         const data = dataDeCredito(l.data);
+        if (filtrarPor === "pagamento" && (data < inicioIso || data > fimIso)) continue; // cai no banco fora do período
         const chave = `${nomeAdquirente}|${data}`;
         const atual = nomeParaExtrato.get(chave) ?? { debito: 0, credito: 0 };
         atual.credito += Number(l.valor);
