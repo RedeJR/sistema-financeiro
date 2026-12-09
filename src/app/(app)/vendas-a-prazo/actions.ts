@@ -109,6 +109,39 @@ export async function vincularAoExtrato(formData: FormData) {
   revalidatePath(`${ROTA}/${vendaId}/vincular`);
 }
 
+// Exclui um crédito do extrato direto da tela Vincular (lançamento duplicado ou importado errado). Mexe no extrato,
+// por isso exige também a permissão de edição de Extratos. Recusa crédito que já está em uso por outra coisa
+// (venda ligada, despesa, empréstimo entre postos ou desmembrado) — desfazer isso é decisão consciente, na tela própria.
+export async function excluirCreditoDoExtrato(formData: FormData) {
+  await exigirPermissao("VENDAS_A_PRAZO", "editar");
+  await exigirPermissao("EXTRATOS", "editar");
+  const vendaId = formData.get("vendaId");
+  const lancamentoExtratoId = formData.get("lancamentoExtratoId");
+  if (typeof vendaId !== "string" || typeof lancamentoExtratoId !== "string") return;
+  const rota = `${ROTA}/${vendaId}/vincular`;
+
+  const lancamento = await prisma.lancamentoExtrato.findUnique({
+    where: { id: lancamentoExtratoId },
+    select: {
+      contaAPagarId: true,
+      _count: { select: { creditosVendaAPrazo: true, divisoes: true, movimentacoesEntrePostosOrigem: true, movimentacoesEntrePostosDestino: true } },
+    },
+  });
+  if (!lancamento) {
+    revalidatePath(rota);
+    return;
+  }
+  const emUso =
+    lancamento.contaAPagarId !== null ||
+    Object.values(lancamento._count).some((n) => n > 0);
+  if (emUso) redirect(`${rota}?erro=em-uso`);
+
+  await prisma.lancamentoExtrato.delete({ where: { id: lancamentoExtratoId } });
+  revalidatePath(ROTA);
+  revalidatePath(rota);
+  revalidatePath("/extratos");
+}
+
 export async function desvincularDoExtrato(formData: FormData) {
   await exigirPermissao("VENDAS_A_PRAZO", "editar");
   const vendaId = formData.get("vendaId");
