@@ -8,6 +8,12 @@ import { prisma } from "@/lib/prisma";
 const VOUCHERS = ["VR", "ALELO", "PLUXEE"];
 export const MAQUININHAS_COM_VOUCHER = ["CIELO", "REDE", "STONE", "GETNET", "PAGSEGURO"];
 
+// Postos cujo relatório de venda da Pluxee não traz horário e, por isso, não serve pra conferência de caixa (que
+// precisa da hora da venda): a venda vale pela maquininha, com hora, e o relatório da Pluxee só entra pro recebimento.
+// Pra eles a linha de voucher da maquininha NÃO é apagada quando o relatório da Pluxee (sem hora) é importado.
+// Identificados pelo CNPJ (Paineira).
+const CNPJS_VOUCHER_PELA_MAQUININHA = ["48.741.193/0001-68"];
+
 const TIPO_VOUCHER_NA_MAQUININHA = `(m."tipoVenda" ILIKE '%voucher%' OR (ma.nome = 'CIELO' AND m."tipoVenda" = 'Auto'))`;
 
 // Pra cada venda de voucher (VR/Alelo/Pluxee) com par na maquininha (mesmo
@@ -23,11 +29,15 @@ export async function removerVouchersDuplicadosDasMaquininhas(postoIds?: string[
   for (const comHora of [true, false]) {
     const chaveHora = comHora ? `AND m."horaVenda" = v."horaVenda"` : "";
     const filtroHoraVoucher = comHora ? `t."horaVenda" <> ''` : `t."horaVenda" = ''`;
+    // Pluxee sem hora, dos postos que usam a venda da maquininha: não apaga nada da maquininha (ver acima).
+    const foraDoPareamento = comHora
+      ? ""
+      : `AND NOT (a.nome = 'PLUXEE' AND t."postoId" IN (SELECT id FROM postos WHERE cnpj = ANY(ARRAY[${CNPJS_VOUCHER_PELA_MAQUININHA.map((c) => `'${c}'`).join(",")}])))`;
     const sql = `
       WITH v AS (
         SELECT t."postoId", t."dataVenda", t."horaVenda", t."valorBruto", count(*) AS n
         FROM transacoes_cartao t JOIN adquirentes_cartao a ON a.id = t."adquirenteId"
-        WHERE a.nome = ANY(ARRAY[${VOUCHERS.map((n) => `'${n}'`).join(",")}]) AND ${filtroHoraVoucher} ${filtroPosto}
+        WHERE a.nome = ANY(ARRAY[${VOUCHERS.map((n) => `'${n}'`).join(",")}]) AND ${filtroHoraVoucher} ${foraDoPareamento} ${filtroPosto}
         GROUP BY 1,2,3,4
       ), m AS (
         SELECT m.id, m."postoId", m."dataVenda", m."horaVenda", m."valorBruto",
