@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { classificarModalidadeVenda, ehVendaEmDinheiro, ORDEM_MODALIDADE_VENDA, proximoDiaUtil, type ModalidadeVenda } from "./normalizar";
 import { MAQUININHAS_COM_VOUCHER } from "./vouchersDuplicados";
 import { calcularAjustesAntecipacao, ehMaquininha } from "./antecipacoes";
+import { comVendaNossa } from "./postoVendido";
 
 export type BaseAReceber = "venda" | "recebimento";
 
@@ -57,11 +58,11 @@ export async function buscarVendasAReceber(params: {
           ],
         }
       : { dataPagamento: { gte: dataInicio, lte: dataFim } };
-  const where = {
+  const where = comVendaNossa({
     ...filtroBase,
     ...emLista("postoId", postoIds),
     ...(adquirenteId ? { adquirenteId } : {}),
-  };
+  });
 
   const [grupos, semData, postos, adquirentes] = await Promise.all([
     prisma.transacaoCartao.groupBy({
@@ -101,13 +102,13 @@ export async function buscarVendasAReceber(params: {
       const fimIso = dataFim.toISOString().slice(0, 10);
       const candidatos = await prisma.transacaoCartao.groupBy({
         by: ["postoId", "adquirenteId", "tipoVenda", "bandeira", "dataPagamento"],
-        where: {
+        where: comVendaNossa({
           dataVenda: { gte: dataInicio, lte: dataFim },
           AND: [
             { dataPagamento: { gte: janelaInicio, lte: dataFim } },
             { OR: repasses.map((r) => ({ postoId: r.postoId, adquirenteId: r.adquirenteId, dataPagamento: { gte: r.repasseAutomaticoDesde!, ...(r.repasseAutomaticoAte ? { lte: r.repasseAutomaticoAte } : {}) } })) },
           ],
-        },
+        }),
         _count: { _all: true },
         _sum: { valorBruto: true, valorLiquido: true },
         _min: { dataVenda: true },
@@ -187,7 +188,7 @@ export async function buscarVendasAReceber(params: {
     if (reducoes.length > 0) {
       const postosAj = [...new Set(reducoes.map((a) => a.postoId))];
       const adqsAj = [...new Set(reducoes.map((a) => a.adquirenteId))];
-      const baseDia = { postoId: { in: postosAj }, adquirenteId: { in: adqsAj }, dataPagamento: { gt: dataFim }, valorLiquido: { not: null } };
+      const baseDia = comVendaNossa({ postoId: { in: postosAj }, adquirenteId: { in: adqsAj }, dataPagamento: { gt: dataFim }, valorLiquido: { not: null } });
       const [anteriores, doPeriodo] = await Promise.all([
         prisma.transacaoCartao.groupBy({ by: ["postoId", "adquirenteId", "tipoVenda", "dataPagamento"], where: { ...baseDia, dataVenda: { lt: dataInicio } }, _sum: { valorLiquido: true } }),
         prisma.transacaoCartao.groupBy({ by: ["postoId", "adquirenteId", "tipoVenda", "dataPagamento"], where: { ...baseDia, dataVenda: { gte: dataInicio, lte: dataFim } }, _sum: { valorLiquido: true } }),
@@ -242,7 +243,7 @@ export async function buscarVendasAReceber(params: {
       if (!linha) continue;
       const restantes = await prisma.transacaoCartao.groupBy({
         by: ["tipoVenda"],
-        where: { postoId: pId, adquirenteId: aId, dataVenda: { gte: dataInicio, lte: dataFim }, dataPagamento: { gte: new Date(`${corte}T00:00:00.000Z`) } },
+        where: comVendaNossa({ postoId: pId, adquirenteId: aId, dataVenda: { gte: dataInicio, lte: dataFim }, dataPagamento: { gte: new Date(`${corte}T00:00:00.000Z`) } }),
         _min: { dataVenda: true },
       });
       const datas = restantes

@@ -8,6 +8,7 @@ import {
   paraProximoDiaUtilSeNecessario,
   proximoDiaUtil,
 } from "@/lib/cartoes/normalizar";
+import { comVendaNossa, idDoPostoVendido } from "@/lib/cartoes/postoVendido";
 
 // Recebimento do Fluxo de Caixa (Débito/Pix e Crédito/Voucher), por posto e dia útil, em três
 // camadas — cada valor sabe de onde veio (regra combinada com a usuária, 16/10/2026):
@@ -111,12 +112,12 @@ export async function previsaoDeRecebimentos(params: {
     prisma.adquirenteCartao.findMany({ select: { id: true, nome: true } }),
     prisma.transacaoCartao.groupBy({
       by: ["postoId", "adquirenteId", "dataPagamento", "tipoVenda"],
-      where: {
+      where: comVendaNossa({
         postoId: { in: postoIds },
         valorLiquido: { not: null },
         dataPagamento: { gte: somarDias(minDia, -10), lte: maxDia },
         ...corteVenda,
-      },
+      }),
       _sum: { valorLiquido: true },
     }),
     // Antecipações cadastradas: tiram o valor dos dias antecipados e põem o líquido no dia em que caiu.
@@ -130,13 +131,13 @@ export async function previsaoDeRecebimentos(params: {
     // Histórico das últimas semanas (janela larga e fixa; o corte por adquirente é feito em memória).
     prisma.transacaoCartao.groupBy({
       by: ["postoId", "adquirenteId", "dataVenda", "tipoVenda", "dataPagamento"],
-      where: {
+      where: comVendaNossa({
         postoId: { in: postoIds },
         adquirente: { nome: { in: MAQUININHAS } },
         valorLiquido: { not: null },
         dataPagamento: { not: null },
         dataVenda: { gte: somarDias(hoje, -(SEMANAS_DE_HISTORICO * 7 + 21)), lte: simulacao ? dataUTC(simulacao.vendasAte) : hoje },
-      },
+      }),
       _sum: { valorLiquido: true },
     }),
     prisma.lancamentoExtrato.groupBy({
@@ -178,9 +179,10 @@ export async function previsaoDeRecebimentos(params: {
   const vendasAtePosto = new Map<string, Date>();
   if (maisRecente) {
     const corte = somarDias(maisRecente, -TOLERANCIA_ATIVA_DIAS);
+    const postoVendidoId = await idDoPostoVendido(); // posto vendido: não se estima venda futura que já não é nossa
     for (const u of ultimas) {
       const d = u._max.dataVenda;
-      if (!d || d < corte) continue;
+      if (!d || d < corte || u.postoId === postoVendidoId) continue;
       baseAte.set(`${u.postoId}|${u.adquirenteId}`, d);
       const atual = vendasAtePosto.get(u.postoId);
       if (!atual || d < atual) vendasAtePosto.set(u.postoId, d);

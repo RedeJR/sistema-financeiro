@@ -3,6 +3,7 @@ import { paraLista, emLista } from "@/lib/filtro-multiplo";
 import { prisma } from "@/lib/prisma";
 import { classificarModalidadeVenda, type ModalidadeVenda } from "./normalizar";
 import { calcularAjustesAntecipacao } from "./antecipacoes";
+import { comVendaNossa } from "./postoVendido";
 
 export type LinhaResumoMensal = {
   adquirente: string;
@@ -80,7 +81,7 @@ export async function buscarResumoMensal(params: {
 
   const [transacoes, categorias, taxas] = await Promise.all([
     prisma.transacaoCartao.findMany({
-      where: { [campoData]: { gte: dataInicio, lte: dataFim }, ...emLista("postoId", postoIds) },
+      where: comVendaNossa({ [campoData]: { gte: dataInicio, lte: dataFim }, ...emLista("postoId", postoIds) }),
       include: { adquirente: true, posto: true },
     }),
     prisma.categoriaExtrato.findMany({ where: { tipo: { in: ["ADQUIRENTE", "VOUCHER"] } } }),

@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
+import { comVendaNossa } from "./postoVendido";
 import { calcularAjustesAntecipacao } from "./antecipacoes";
 import { paraProximoDiaUtilSeNecessario, proximoDiaUtil } from "./normalizar";
 
@@ -127,13 +128,13 @@ export async function buscarConciliacaoCartoes(params: {
 
   const [transacoes, categorias] = await Promise.all([
     prisma.transacaoCartao.findMany({
-      where: {
+      where: comVendaNossa({
         // Recebimentos é sobre onde o dinheiro CAI: a venda de maquininha emprestada (lançada em outro posto) entra na
         // conta do posto dono da conta na adquirente (postoRecebedorId), não na do posto da venda.
         OR: [{ postoId, postoRecebedorId: null }, { postoRecebedorId: postoId }],
         [campoData]: { gte: inicioBusca, lte: dataFim },
         ...(adquirenteIdsEfetivos && adquirenteIdsEfetivos.length > 0 ? { adquirenteId: { in: adquirenteIdsEfetivos } } : {}),
-      },
+      }),
       include: { adquirente: true },
     }),
     prisma.categoriaExtrato.findMany({ where: { tipo: { in: ["ADQUIRENTE", "VOUCHER"] } } }),

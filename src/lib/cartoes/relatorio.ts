@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
+import { comVendaNossa } from "./postoVendido";
 
 export type LinhaCaixa = {
   id: string;
@@ -53,7 +54,7 @@ export async function buscarRelatorioCaixa(params: {
   dataMax.setUTCDate(dataMax.getUTCDate() + 1);
 
   const transacoes = await prisma.transacaoCartao.findMany({
-    where: { postoId, dataVenda: { gte: dataMin, lte: dataMax } },
+    where: comVendaNossa({ postoId, dataVenda: { gte: dataMin, lte: dataMax } }),
     include: { adquirente: true },
   });
 

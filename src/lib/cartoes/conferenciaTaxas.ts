@@ -2,6 +2,7 @@ import "server-only";
 import { prisma } from "@/lib/prisma";
 import { classificarModalidade, ehVendaEmDinheiro, type ModalidadeCartao } from "./normalizar";
 import { MAQUININHAS_COM_VOUCHER } from "./vouchersDuplicados";
+import { comVendaNossa } from "./postoVendido";
 
 // Crédito que a adquirente pagou em até 5 dias já saiu antecipado (taxa e prazo do "crédito antecipado");
 // o que ela pagou em ~30 dias é crédito à vista normal. Mesmo corte de prazoParaDataPagamento.
@@ -56,7 +57,7 @@ export async function buscarConferenciaTaxas(params: {
     prisma.transacaoCartao.findMany({
       // Só venda aprovada entra: os leitores já descartam venda negada/cancelada na importação, e aqui
       // ficam de fora também valor zerado/negativo (estorno) e venda em dinheiro (não passa pela adquirente).
-      where: { postoId: { in: postoIds }, dataVenda: { gte: dataInicio, lte: dataFim }, valorBruto: { gt: 0 }, ...(adquirenteId ? { adquirenteId } : {}) },
+      where: comVendaNossa({ postoId: { in: postoIds }, dataVenda: { gte: dataInicio, lte: dataFim }, valorBruto: { gt: 0 }, ...(adquirenteId ? { adquirenteId } : {}) }),
       include: { adquirente: true, posto: true },
     }),
     prisma.taxaCartao.findMany({ where: { postoId: { in: postoIds } }, include: { adquirente: true } }),

@@ -2,6 +2,7 @@ import "server-only";
 import { paraLista, emLista } from "@/lib/filtro-multiplo";
 import { prisma } from "@/lib/prisma";
 import { classificarModalidadeVenda } from "./normalizar";
+import { comVendaNossa } from "./postoVendido";
 
 export type AjusteAntecipacao = {
   postoId: string;
@@ -92,12 +93,12 @@ export async function calcularAjustesAntecipacao(params: {
   for (const [k, g] of grupos) {
     const linhas = await prisma.transacaoCartao.groupBy({
       by: ["dataPagamento", "tipoVenda"],
-      where: {
+      where: comVendaNossa({
         postoId: g.postoId,
         adquirenteId: g.adquirenteId,
         dataPagamento: { gte: g.de, lte: g.ate },
         valorLiquido: { not: null },
-      },
+      }),
       _sum: { valorLiquido: true, valorBruto: true },
     });
     const porDia = new Map<string, { liquido: number; bruto: number }>();

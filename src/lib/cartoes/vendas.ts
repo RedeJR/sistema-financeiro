@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import { classificarModalidadeVenda, ORDEM_MODALIDADE_VENDA, type ModalidadeVenda } from "./normalizar";
+import { comVendaNossa } from "./postoVendido";
 
 export type LinhaVendas = {
   postoId: string;
@@ -28,11 +29,11 @@ export async function buscarVendasCartoes(params: {
   const { postoIds, adquirenteIds, dataInicio, dataFim } = params;
 
   const transacoes = await prisma.transacaoCartao.findMany({
-    where: {
+    where: comVendaNossa({
       postoId: { in: postoIds },
       dataVenda: { gte: dataInicio, lte: dataFim },
       ...(adquirenteIds && adquirenteIds.length > 0 ? { adquirenteId: { in: adquirenteIds } } : {}),
-    },
+    }),
     include: { adquirente: true, posto: true },
   });
 

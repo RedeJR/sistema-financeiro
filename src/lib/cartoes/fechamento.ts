@@ -3,6 +3,7 @@ import { paraLista, emLista } from "@/lib/filtro-multiplo";
 import { prisma } from "@/lib/prisma";
 import { classificarTipoFechamento, ehVendaEmDinheiro, ORDEM_TIPO_FECHAMENTO, type TipoFechamento } from "./normalizar";
 import { MAQUININHAS_COM_VOUCHER } from "./vouchersDuplicados";
+import { comVendaNossa } from "./postoVendido";
 
 // Voucher passado na maquininha (Stone, Rede, PagSeguro...) é da emissora (Pluxee, VR): o fechamento mostra na linha dela,
 // junto com o relatório do próprio voucher, e não na da maquininha.
@@ -42,7 +43,7 @@ export async function buscarFechamentoCartoes(params: {
   // Com adquirente escolhida, traz também os vouchers de maquininha que pertencem a ela (se for Pluxee/VR).
   const filtrada = adquirenteId ? await prisma.adquirenteCartao.findUnique({ where: { id: adquirenteId }, select: { nome: true } }) : null;
   const transacoes = await prisma.transacaoCartao.findMany({
-    where: {
+    where: comVendaNossa({
       dataVenda: { gte: dataInicio, lte: dataFim },
       ...emLista("postoId", postoIds),
       ...(adquirenteId
@@ -55,7 +56,7 @@ export async function buscarFechamentoCartoes(params: {
             ],
           }
         : {}),
-    },
+    }),
     include: { adquirente: true, posto: true },
   });
 
