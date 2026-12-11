@@ -12,9 +12,16 @@ const CNPJ_POSTO_VENDIDO = "53.060.723/0001-42"; // Oliveira
 const DATA_CORTE = new Date("2026-12-01T00:00:00.000Z");
 const HORA_CORTE = "06:00";
 
-export const VENDA_DO_POSTO_VENDIDO: Prisma.TransacaoCartaoWhereInput = {
-  posto: { cnpj: CNPJ_POSTO_VENDIDO },
-  OR: [{ dataVenda: { gt: DATA_CORTE } }, { dataVenda: DATA_CORTE, horaVenda: { gte: HORA_CORTE } }],
+// "A venda NÃO é do posto vendido depois do corte", escrito só com OR de condições positivas. Não dá pra usar
+// NOT { posto: { cnpj: X }, ... }: posto sem CNPJ cadastrado (cnpj NULL) vira NULL no SQL, o NOT de NULL é NULL e a linha
+// some — foi o que escondeu as vendas de dezembro de todos os postos sem CNPJ.
+const NAO_E_VENDA_DO_POSTO_VENDIDO: Prisma.TransacaoCartaoWhereInput = {
+  OR: [
+    { posto: { cnpj: { not: CNPJ_POSTO_VENDIDO } } },
+    { posto: { cnpj: null } },
+    { dataVenda: { lt: DATA_CORTE } },
+    { dataVenda: DATA_CORTE, horaVenda: { lt: HORA_CORTE } },
+  ],
 };
 
 /** Id do posto vendido — pra quem projeta venda futura (previsão do Fluxo) não estimar nada pra ele. */
@@ -25,5 +32,5 @@ export async function idDoPostoVendido(): Promise<string | null> {
 
 /** Acrescenta ao filtro "e a venda não é do posto vendido depois do corte". */
 export function comVendaNossa(where: Prisma.TransacaoCartaoWhereInput = {}): Prisma.TransacaoCartaoWhereInput {
-  return { AND: [where, { NOT: VENDA_DO_POSTO_VENDIDO }] };
+  return { AND: [where, NAO_E_VENDA_DO_POSTO_VENDIDO] };
 }
