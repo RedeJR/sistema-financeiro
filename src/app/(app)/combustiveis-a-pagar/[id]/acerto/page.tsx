@@ -70,7 +70,7 @@ export default async function AcertoEntrePostosPage({ params }: { params: Promis
           {conta.acertosEntrePostos.map((m) => (
             <div key={m.id} className="flex items-center justify-between gap-3 rounded-lg border border-black/10 px-3 py-2 text-sm dark:border-white/15">
               <span>
-                {formatarData(m.data)} — <strong>{m.postoOrigem.nome}</strong> quitou {formatarMoeda(Number(m.valor))} ({m.tipo === "DEVOLUCAO" ? "devolução" : "empréstimo"} para {conta.posto.nome})
+                {formatarData(m.data)} — <strong>{m.postoOrigem.nome}</strong> quitou {formatarMoeda(Number(m.valor))} (acerto de combustível para {conta.posto.nome})
               </span>
               <form action={desfazerAcertoEntrePostos}>
                 <input type="hidden" name="movimentacaoId" value={m.id} />
@@ -87,9 +87,8 @@ export default async function AcertoEntrePostosPage({ params }: { params: Promis
         <>
           <p className="max-w-xl text-sm text-foreground/60">
             Use quando o boleto foi quitado por fora do extrato (por exemplo, um terceiro pagou e isso abateu a dívida de um posto com o dono
-            do boleto). O sistema olha o Entre Postos <strong>do mês</strong>: se o posto que quitou devia para <strong>{conta.posto.nome}</strong>, registra uma{" "}
-            <strong>devolução</strong> (até o valor da dívida); o que passar disso, ou tudo se não havia dívida, entra como <strong>empréstimo</strong> dele para{" "}
-            {conta.posto.nome}. O boleto é dado como pago quando extrato + acertos fecham o valor.
+            do boleto). O acerto entra na relação de devedores do Entre Postos como uma linha <strong>Acerto combustível</strong>, compensando a dívida entre os postos
+            (se passar dela, o excedente vira dívida no sentido contrário). O boleto é dado como pago quando extrato + acertos fecham o valor.
           </p>
           <FormularioAcerto
             postos={postos.filter((p) => p.id !== conta.postoId)}

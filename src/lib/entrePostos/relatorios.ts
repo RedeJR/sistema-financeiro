@@ -60,17 +60,34 @@ export async function listarMovimentacoes(params: {
 // linha (Destino da linha, Origem da linha). Ver comentário no schema
 // (MovimentacaoEntrePostos).
 
+// Acerto de combustível (movimentação ligada a um boleto — contaAPagarId): o posto de origem pagou o boleto do posto
+// de destino com o dinheiro dele, ou seja, na prática emprestou o valor ao dono do boleto — seja qual for o "tipo"
+// gravado. Na relação de devedores ele não se mistura com os empréstimos e devoluções normais: aparece numa linha
+// própria ("Acerto combustível") do par, e o resultado é compensado. Se o acerto passar da dívida, o excedente vira
+// dívida no sentido contrário (ex: Cantareira devia 32.000 ao Lago, o acerto foi de 83.333,58 → o Lago passa a dever
+// 51.333,58 à Cantareira).
+
+export type LinhaSaldo = {
+  descricao: string;
+  valor: number;
+  informativa?: boolean; // linha explicativa/subtotal: não soma no total
+};
+
 export type SaldoPorPar = {
   credorId: string;
   credorNome: string;
   tomadorId: string;
   tomadorNome: string;
-  totalEmprestado: number;
+  totalEmprestado: number; // só empréstimos/devoluções normais (sem acertos de combustível)
   totalDevolvido: number;
-  saldoAberto: number; // totalEmprestado - totalDevolvido
+  saldoRegular: number; // totalEmprestado - totalDevolvido
+  saldoCombustivel: number; // acertos de combustível aplicados a este par (negativo abate a dívida)
+  saldoAberto: number; // o que o tomador deve ao credor depois de tudo (acerto de combustível incluso)
+  linhas: LinhaSaldo[];
 };
 
 const TOLERANCIA = 0.01;
+const arred = (n: number) => Math.round(n * 100) / 100;
 
 export type PeriodoSaldo = { dataInicio?: Date; dataFim?: Date };
 
@@ -80,26 +97,6 @@ export type PeriodoSaldo = { dataInicio?: Date; dataFim?: Date };
 export function limitesDoMes(mes: string): { dataInicio: Date; dataFim: Date } {
   const [a, m] = mes.split("-").map(Number);
   return { dataInicio: new Date(Date.UTC(a, m - 1, 1)), dataFim: new Date(Date.UTC(a, m, 0, 23, 59, 59, 999)) };
-}
-
-// Saldo em aberto, dentro do mês de `ateData` e até essa data, do par (credor, tomador): empréstimos do credor
-// pro tomador menos devoluções do tomador pro credor. Usado pelo acerto de combustível pra decidir se o
-// pagamento é uma devolução (existe dívida) ou um novo empréstimo.
-export async function saldoAbertoDoParNoMes(params: { credorId: string; tomadorId: string; ateData: Date }): Promise<number> {
-  const { credorId, tomadorId, ateData } = params;
-  const inicio = new Date(Date.UTC(ateData.getUTCFullYear(), ateData.getUTCMonth(), 1));
-  const movs = await prisma.movimentacaoEntrePostos.findMany({
-    where: {
-      data: { gte: inicio, lte: ateData },
-      OR: [
-        { tipo: "EMPRESTIMO", postoOrigemId: credorId, postoDestinoId: tomadorId },
-        { tipo: "DEVOLUCAO", postoOrigemId: tomadorId, postoDestinoId: credorId },
-      ],
-    },
-    select: { tipo: true, valor: true },
-  });
-  const saldo = movs.reduce((s, m) => s + (m.tipo === "EMPRESTIMO" ? 1 : -1) * Number(m.valor), 0);
-  return Math.round(saldo * 100) / 100;
 }
 
 export async function calcularSaldoPorPar(params: PeriodoSaldo = {}): Promise<SaldoPorPar[]> {
@@ -112,31 +109,98 @@ export async function calcularSaldoPorPar(params: PeriodoSaldo = {}): Promise<Sa
     include: { postoOrigem: { select: { nome: true } }, postoDestino: { select: { nome: true } } },
   });
 
+  const nomes = new Map<string, string>();
   const pares = new Map<string, SaldoPorPar>();
   const chave = (credorId: string, tomadorId: string) => `${credorId}|${tomadorId}`;
+  const pega = (credorId: string, tomadorId: string): SaldoPorPar => {
+    const k = chave(credorId, tomadorId);
+    let par = pares.get(k);
+    if (!par) {
+      par = {
+        credorId,
+        credorNome: nomes.get(credorId) ?? "",
+        tomadorId,
+        tomadorNome: nomes.get(tomadorId) ?? "",
+        totalEmprestado: 0,
+        totalDevolvido: 0,
+        saldoRegular: 0,
+        saldoCombustivel: 0,
+        saldoAberto: 0,
+        linhas: [],
+      };
+      pares.set(k, par);
+    }
+    return par;
+  };
+
+  // Combustível: líquido emprestado entre dois postos, na ordem (menor id → maior id).
+  const combustivel = new Map<string, number>();
 
   for (const m of movs) {
-    const [credorId, credorNome, tomadorId, tomadorNome] =
-      m.tipo === "EMPRESTIMO"
-        ? [m.postoOrigemId, m.postoOrigem.nome, m.postoDestinoId, m.postoDestino.nome]
-        : [m.postoDestinoId, m.postoDestino.nome, m.postoOrigemId, m.postoOrigem.nome];
+    nomes.set(m.postoOrigemId, m.postoOrigem.nome);
+    nomes.set(m.postoDestinoId, m.postoDestino.nome);
 
-    const k = chave(credorId, tomadorId);
-    const par = pares.get(k) ?? {
-      credorId,
-      credorNome,
-      tomadorId,
-      tomadorNome,
-      totalEmprestado: 0,
-      totalDevolvido: 0,
-      saldoAberto: 0,
-    };
+    if (m.contaAPagarId) {
+      const [a, b, sinal] = m.postoOrigemId < m.postoDestinoId ? [m.postoOrigemId, m.postoDestinoId, 1] : [m.postoDestinoId, m.postoOrigemId, -1];
+      combustivel.set(chave(a, b), (combustivel.get(chave(a, b)) ?? 0) + sinal * Number(m.valor));
+      continue;
+    }
+
+    const [credorId, tomadorId] =
+      m.tipo === "EMPRESTIMO" ? [m.postoOrigemId, m.postoDestinoId] : [m.postoDestinoId, m.postoOrigemId];
+    const par = pega(credorId, tomadorId);
     if (m.tipo === "EMPRESTIMO") par.totalEmprestado += Number(m.valor);
     else par.totalDevolvido += Number(m.valor);
-    pares.set(k, par);
+  }
+  for (const par of pares.values()) par.saldoRegular = par.totalEmprestado - par.totalDevolvido;
+
+  // Aplica o acerto de combustível: se o posto que pagou (emprestou) devia ao dono do boleto, abate essa dívida;
+  // senão, é um empréstimo novo dele ao dono do boleto.
+  for (const [k, liquido] of combustivel) {
+    if (Math.abs(liquido) < 0.005) continue;
+    const [a, b] = k.split("|");
+    const [emprestouId, recebeuId, valor] = liquido > 0 ? [a, b, liquido] : [b, a, -liquido];
+    const dividaDoQuePagou = pares.get(chave(recebeuId, emprestouId))?.saldoRegular ?? 0;
+    if (dividaDoQuePagou > TOLERANCIA) pega(recebeuId, emprestouId).saldoCombustivel -= valor;
+    else pega(emprestouId, recebeuId).saldoCombustivel += valor;
   }
 
-  for (const par of pares.values()) par.saldoAberto = par.totalEmprestado - par.totalDevolvido;
+  // Resultado de cada par. Com acerto de combustível, o que passar da dívida vira dívida no sentido contrário.
+  const excedentes: { par: SaldoPorPar; valor: number }[] = [];
+  for (const par of [...pares.values()]) {
+    const total = arred(par.saldoRegular + par.saldoCombustivel);
+    if (Math.abs(par.saldoCombustivel) < 0.005) {
+      par.saldoAberto = total; // comportamento de sempre
+    } else {
+      par.saldoAberto = Math.max(total, 0);
+      if (total < -TOLERANCIA) excedentes.push({ par, valor: -total });
+    }
+  }
+  const excedenteRecebido = new Map<SaldoPorPar, number>();
+  for (const { par, valor } of excedentes) {
+    const inverso = pega(par.tomadorId, par.credorId);
+    inverso.saldoAberto = arred(inverso.saldoAberto + valor);
+    excedenteRecebido.set(inverso, valor);
+  }
+
+  // Linhas que a tela mostra pra cada par.
+  const excedenteDe = new Map(excedentes.map((e) => [e.par, e.valor]));
+  for (const par of pares.values()) {
+    const linhas: LinhaSaldo[] = [];
+    const temRegular = Math.abs(par.saldoRegular) >= 0.005;
+    if (Math.abs(par.saldoCombustivel) >= 0.005) {
+      if (temRegular) linhas.push({ descricao: par.credorNome, valor: arred(par.saldoRegular) });
+      linhas.push({ descricao: temRegular ? "Acerto combustível" : `${par.credorNome} — acerto combustível`, valor: arred(par.saldoCombustivel) });
+      const excedente = excedenteDe.get(par);
+      if (excedente) linhas.push({ descricao: `${par.credorNome} deve para ${par.tomadorNome}`, valor: arred(excedente), informativa: true });
+      else if (temRegular) linhas.push({ descricao: `Saldo com ${par.credorNome}`, valor: par.saldoAberto, informativa: true });
+    } else if (temRegular) {
+      linhas.push({ descricao: par.credorNome, valor: arred(par.saldoRegular) });
+    }
+    const recebido = excedenteRecebido.get(par);
+    if (recebido) linhas.push({ descricao: temRegular ? "Excedente de acerto de combustível" : par.credorNome, valor: arred(recebido) });
+    par.linhas = linhas;
+  }
 
   return [...pares.values()].sort(
     (a, b) => a.credorNome.localeCompare(b.credorNome) || a.tomadorNome.localeCompare(b.tomadorNome)
@@ -146,7 +210,7 @@ export async function calcularSaldoPorPar(params: PeriodoSaldo = {}): Promise<Sa
 export type BlocoDevedor = {
   postoId: string;
   postoNome: string;
-  credores: { postoId: string; postoNome: string; saldo: number }[];
+  credores: { postoId: string; postoNome: string; saldo: number; linhas: LinhaSaldo[] }[];
   total: number;
 };
 
@@ -154,12 +218,13 @@ export type BlocoDevedor = {
 // igual à planilha da usuária ("Relação de Devedores").
 export async function calcularRelacaoDevedores(params: PeriodoSaldo = {}): Promise<BlocoDevedor[]> {
   const pares = await calcularSaldoPorPar(params);
-  const emAberto = pares.filter((p) => p.saldoAberto > TOLERANCIA);
+  // Entra na relação o par com saldo em aberto ou com acerto de combustível (mesmo quando o acerto zera ou inverte a dívida).
+  const emAberto = pares.filter((p) => p.saldoAberto > TOLERANCIA || Math.abs(p.saldoCombustivel) >= 0.005);
 
   const blocos = new Map<string, BlocoDevedor>();
   for (const p of emAberto) {
     const b = blocos.get(p.tomadorId) ?? { postoId: p.tomadorId, postoNome: p.tomadorNome, credores: [], total: 0 };
-    b.credores.push({ postoId: p.credorId, postoNome: p.credorNome, saldo: p.saldoAberto });
+    b.credores.push({ postoId: p.credorId, postoNome: p.credorNome, saldo: p.saldoAberto, linhas: p.linhas });
     b.total += p.saldoAberto;
     blocos.set(p.tomadorId, b);
   }

@@ -123,15 +123,19 @@ export default async function RelacaoDevedoresPage({
                   <col style={{ width: "20%" }} />
                 </colgroup>
                 <tbody>
-                  {b.credores.map((c, i) => (
-                    <tr
-                      key={c.postoId}
-                      className={`border-t border-black/5 dark:border-white/10 ${i % 2 === 1 ? "bg-black/[0.015] dark:bg-white/[0.02]" : ""}`}
-                    >
-                      <td className="px-4 py-3">{c.postoNome}</td>
-                      <td className="px-4 py-1.5 text-right whitespace-nowrap">{formatarMoeda(c.saldo)}</td>
-                    </tr>
-                  ))}
+                  {b.credores.flatMap((c, i) =>
+                    c.linhas.map((l, j) => (
+                      <tr
+                        key={`${c.postoId}-${j}`}
+                        className={`${j === 0 ? "border-t border-black/5 dark:border-white/10" : ""} ${i % 2 === 1 ? "bg-black/[0.015] dark:bg-white/[0.02]" : ""} ${
+                          l.informativa ? "italic text-foreground/70" : ""
+                        }`}
+                      >
+                        <td className={`px-4 ${l.informativa ? "py-1.5 pl-8" : "py-3"}`}>{l.descricao}</td>
+                        <td className="px-4 py-1.5 text-right whitespace-nowrap">{formatarMoeda(l.valor)}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
                 <tfoot>
                   <tr className="border-t border-black/10 bg-black/[0.03] font-semibold dark:border-white/10 dark:bg-white/[0.04]">
