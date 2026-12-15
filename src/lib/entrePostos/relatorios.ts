@@ -82,6 +82,7 @@ export type SaldoPorPar = {
   totalDevolvido: number;
   saldoRegular: number; // totalEmprestado - totalDevolvido
   saldoCombustivel: number; // acertos de combustível aplicados a este par (negativo abate a dívida)
+  devolucaoAcerto: number; // o que o posto que ficou devendo no acerto já devolveu a quem pagou o boleto (desfaz parte do abatimento)
   saldoAberto: number; // o que o tomador deve ao credor depois de tudo (acerto de combustível incluso)
   linhas: LinhaSaldo[];
 };
@@ -125,6 +126,7 @@ export async function calcularSaldoPorPar(params: PeriodoSaldo = {}): Promise<Sa
         totalDevolvido: 0,
         saldoRegular: 0,
         saldoCombustivel: 0,
+        devolucaoAcerto: 0,
         saldoAberto: 0,
         linhas: [],
       };
@@ -161,14 +163,20 @@ export async function calcularSaldoPorPar(params: PeriodoSaldo = {}): Promise<Sa
     const [a, b] = k.split("|");
     const [emprestouId, recebeuId, valor] = liquido > 0 ? [a, b, liquido] : [b, a, -liquido];
     const dividaDoQuePagou = pares.get(chave(recebeuId, emprestouId))?.saldoRegular ?? 0;
-    if (dividaDoQuePagou > TOLERANCIA) pega(recebeuId, emprestouId).saldoCombustivel -= valor;
-    else pega(emprestouId, recebeuId).saldoCombustivel += valor;
+    if (dividaDoQuePagou > TOLERANCIA) {
+      const par = pega(recebeuId, emprestouId);
+      par.saldoCombustivel -= valor;
+      // Quem ficou devendo no acerto (o dono do boleto) pode já ter devolvido: uma devolução dele pra quem pagou
+      // aparece como saldo regular NEGATIVO no par inverso. Isso desfaz, até o valor do acerto, o abatimento.
+      const devolvidoAMais = -(pares.get(chave(emprestouId, recebeuId))?.saldoRegular ?? 0);
+      if (devolvidoAMais > TOLERANCIA) par.devolucaoAcerto += Math.min(valor, devolvidoAMais);
+    } else pega(emprestouId, recebeuId).saldoCombustivel += valor;
   }
 
   // Resultado de cada par. Com acerto de combustível, o que passar da dívida vira dívida no sentido contrário.
   const excedentes: { par: SaldoPorPar; valor: number }[] = [];
   for (const par of [...pares.values()]) {
-    const total = arred(par.saldoRegular + par.saldoCombustivel);
+    const total = arred(par.saldoRegular + par.saldoCombustivel + par.devolucaoAcerto);
     if (Math.abs(par.saldoCombustivel) < 0.005) {
       par.saldoAberto = total; // comportamento de sempre
     } else {
@@ -191,6 +199,7 @@ export async function calcularSaldoPorPar(params: PeriodoSaldo = {}): Promise<Sa
     if (Math.abs(par.saldoCombustivel) >= 0.005) {
       if (temRegular) linhas.push({ descricao: par.credorNome, valor: arred(par.saldoRegular) });
       linhas.push({ descricao: temRegular ? "Acerto combustível" : `${par.credorNome} — acerto combustível`, valor: arred(par.saldoCombustivel) });
+      if (par.devolucaoAcerto >= 0.005) linhas.push({ descricao: "Devolução do acerto", valor: arred(par.devolucaoAcerto) });
       const excedente = excedenteDe.get(par);
       if (excedente) linhas.push({ descricao: `${par.credorNome} deve para ${par.tomadorNome}`, valor: arred(excedente), informativa: true });
       else if (temRegular) linhas.push({ descricao: `Saldo com ${par.credorNome}`, valor: par.saldoAberto, informativa: true });
