@@ -15,6 +15,7 @@ import {
   type StatusConciliacaoGrupo,
 } from "@/lib/conciliacao";
 import { desfazerPagamento } from "./actions";
+import { BotaoSalvarDiarias } from "./botao-salvar-diarias";
 import { buscarDespesasPagas, type FiltrosDespesasPagas } from "./consulta";
 import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
 import { Paginacao } from "@/components/ui/paginacao";
@@ -181,22 +182,6 @@ export default async function DespesasPagasPage({
   // de cair na lista sem filtro nenhum (pedido da usuária).
   const qsVoltarPara = `voltarPara=${encodeURIComponent(`/despesas-pagas${qs ? `?${qs}` : ""}`)}`;
 
-  // Relatório unificado (ver /relatorios) — chega de lá já filtrado só pra
-  // Pagas (esse módulo), carregando posto/fornecedor/plano de contas que já
-  // estavam aplicados aqui. "Pago de/até" daqui vira o filtro de Pagamento de lá (pagde/pagate), não o de Vencimento.
-  const qsRelatorio = new URLSearchParams();
-  qsRelatorio.set("status", "PAGA");
-  qsRelatorio.set("statusEnviado", "1");
-  // Aqui o posto filtra por quem pagou (a não ser que "buscar pelo dono" esteja marcado) — leva o mesmo critério.
-  if (postoDono !== "1") qsRelatorio.set("postoPagador", "1");
-  anexarLista(qsRelatorio, "postoId", postoIds);
-  if (fornecedorId) qsRelatorio.append("fornecedorId", fornecedorId);
-  if (planoContaId) qsRelatorio.append("planoContaId", planoContaId);
-  // "Pago de/até" daqui é a data de pagamento — o relatório agora tem o mesmo filtro.
-  if (de) qsRelatorio.set("pagde", de);
-  if (ate) qsRelatorio.set("pagate", ate);
-  const linkRelatorio = `/relatorios?${qsRelatorio.toString()}`;
-
   const todosGrupos = agruparPorDia(contas);
   const paraStatus = (gs: GrupoDespesa[]) =>
     statusConciliacaoPorGrupo(
@@ -254,9 +239,7 @@ export default async function DespesasPagasPage({
           <Link href={`/despesas-pagas/exportar${qs ? `?${qs}` : ""}`} className={BOTAO_SECUNDARIO}>
             Exportar (Excel/CSV)
           </Link>
-          <Link href={linkRelatorio} target="_blank" className={BOTAO_SECUNDARIO}>
-            Relatório (imprimir / PDF)
-          </Link>
+          <BotaoSalvarDiarias query={qs} className={BOTAO_SECUNDARIO} />
         </div>
       </header>
 
